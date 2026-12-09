@@ -8,10 +8,11 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from .models import (
-    Comment, Idea, IdeaEvaluation, IdeaEvent, IdeaLike, IdeaRelation, Implementation, Milestone, Notification, User, utcnow,
+    Comment, Idea, IdeaEvaluation, IdeaEvent, IdeaLike, IdeaRelation, IdeaTag, Implementation, Milestone, Notification,
+    User, utcnow,
 )
 from .schemas import (
-    ActivityOut, AnswerOut, CommentOut, EvaluationIn, IdeaOut, ImplementationOut, MetricOut, MilestoneOut,
+    ActivityOut, AnswerOut, CommentOut, EvaluationIn, IdeaOut, ImplementationOut, MetricOut, MilestoneOut, TagOut,
 )
 
 SYSTEM = "System"
@@ -30,6 +31,7 @@ ALLOWED: dict[str, set[str]] = {
 }
 
 LINKED_STATUSES = ("Linked", "MergeProposed", "Merged")
+FACET_ORDER = {"type": 0, "priority": 1, "topic": 2, "tech": 3, "beneficiary": 4}
 
 
 # ---------- lookups ----------
@@ -213,6 +215,7 @@ def load_ideas(s: Session, ids: list[int] | None = None) -> list[Idea]:
             selectinload(Idea.comments).selectinload(Comment.author),
             selectinload(Idea.events).selectinload(IdeaEvent.actor),
             selectinload(Idea.likes).selectinload(IdeaLike.user),
+            selectinload(Idea.tags).selectinload(IdeaTag.tag),
             selectinload(Idea.implementation).options(
                 selectinload(Implementation.owner),
                 selectinload(Implementation.milestones),
@@ -272,6 +275,9 @@ def serialize(s: Session, ideas: list[Idea]) -> list[IdeaOut]:
                 milestones=[MilestoneOut(id=m.id, name=m.name, due=m.due_date.isoformat(), done=m.is_done) for m in impl.milestones],
                 metrics=[MetricOut(id=m.id, name=m.name, planned=float(m.planned_value), actual=float(m.actual_value)) for m in impl.metrics],
             ) if impl else None,
+            tags=[TagOut(slug=t.tag.slug, label=t.tag.label, facet=t.tag.facet, source=t.source)
+                  for t in sorted(i.tags, key=lambda t: (FACET_ORDER.get(t.tag.facet, 9), t.tag.label))
+                  if not t.removed and t.tag.status == "active"],
         ))
     return out
 

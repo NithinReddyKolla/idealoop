@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { AiService } from '../../core/ai.service';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
@@ -7,17 +8,9 @@ import { ToastService } from '../../core/toast.service';
 import { formatDateTime } from '../../core/date';
 import { deptIcon, deptTone } from '../../core/format';
 import { descriptionOf } from '../../core/models';
-import { QUESTIONS, nextQuestion, score10, scorecard, suggestionsFor } from '../../core/scorecard';
-import { howPlan } from '../../core/assistant';
 import { AvatarComponent, EmptyComponent, IconComponent, LoadingComponent, PillComponent } from '../../ui/ui';
-import { ScoreRingComponent } from '../../ui/charts';
-import { CommentsComponent, EDITABLE, EditIdeaComponent, ScorecardComponent, SimilarListComponent, TimelineComponent } from './idea-parts';
-
-const VERDICT = {
-  green: 'Strong idea: ready for review',
-  amber: 'Promising: refine the gaps',
-  red: 'Needs significant refinement',
-};
+import { AiEvaluationComponent, AiFeasibilityCostComponent, AiImprovementsComponent, AiSimilarComponent, nextClaudeQuestion } from './ai-review';
+import { CommentsComponent, EDITABLE, EditIdeaComponent, IdeaTagsComponent, TimelineComponent } from './idea-parts';
 
 /** One idea: details, AI follow-up, discussion, AI evaluation, similar ideas, projects and timeline. */
 @Component({
@@ -31,12 +24,14 @@ const VERDICT = {
     PillComponent,
     EmptyComponent,
     LoadingComponent,
-    ScoreRingComponent,
-    ScorecardComponent,
-    SimilarListComponent,
+    AiEvaluationComponent,
+    AiFeasibilityCostComponent,
+    AiImprovementsComponent,
+    AiSimilarComponent,
     TimelineComponent,
     CommentsComponent,
     EditIdeaComponent,
+    IdeaTagsComponent,
   ],
   template: `
     <a class="crumb" routerLink="/ideas"><svg icon="arrow_left" class="sm"></svg> Back to ideas</a>
@@ -59,6 +54,7 @@ const VERDICT = {
               <span class="row gap-4"><svg icon="calendar" class="sm"></svg> {{ when(i.submittedAt) }}</span>
               <span>{{ i.id }}</span>
             </div>
+            <div class="mt-8"><app-idea-tags [idea]="i" [canEdit]="canEdit()" /></div>
           </div>
         </div>
         <div class="row wrap">
@@ -113,7 +109,7 @@ const VERDICT = {
           </div>
 
           <div class="card">
-            <div class="card-head"><h3 class="row gap-6"><svg icon="bot"></svg> AI follow-up</h3><span class="xs muted">Answer to improve your score</span></div>
+            <div class="card-head"><h3 class="row gap-6"><svg icon="bot"></svg> AI follow-up</h3><span class="xs muted">Claude re-reviews after each answer</span></div>
             <div class="chat">
               @for (a of i.answers.slice(-6); track $index) {
                 <div class="msg"><span class="avatar sm" style="background: var(--primary)">AI</span><div><div class="bubble">{{ a.question }}</div></div></div>
@@ -144,39 +140,28 @@ const VERDICT = {
         </div>
 
         <div class="col gap-16">
-          <div class="card">
-            <div class="card-head">
-              <h3>AI evaluation</h3>
-              @if (canEdit()) {
-                <button type="button" class="btn ghost sm" [disabled]="busy()" (click)="rerun()"><svg icon="refresh" class="sm"></svg> Re-run</button>
-              }
-            </div>
-            <div class="row mb-12" style="gap: 16px">
-              <app-score-ring [score]="score()" />
-              <div><div class="bold">Overall score</div><div class="xs muted">{{ verdict() }}</div></div>
-            </div>
-            <app-scorecard [idea]="i" />
-          </div>
-          <div class="card">
-            <div class="card-head"><h3>Suggested improvements</h3></div>
-            <div class="col gap-6">
-              @for (s of suggestions(); track s) {
-                <div class="row top small" style="gap: 8px"><span style="color: var(--primary)"><svg icon="sparkles" class="sm"></svg></span><span>{{ s }}</span></div>
-              } @empty {
-                <div class="small muted">It covers the basics. Add a pilot plan and a target date.</div>
-              }
-            </div>
-            <div class="section-title mt-16">AI implementation plan</div>
-            <ol class="small" style="margin: 0; padding-left: 18px; color: var(--text-2)">
-              @for (s of plan(); track s) {
-                <li style="margin-bottom: 4px">{{ s }}</li>
-              }
-            </ol>
-          </div>
-          @if (i.status !== 'Draft') {
+          @if (canSeeAi()) {
             <div class="card">
-              <div class="card-head"><h3>Similar ideas</h3><span class="xs muted">AI overlap detection</span></div>
-              <app-similar-list [idea]="i" [reviewer]="reviewer()" />
+              <app-ai-evaluation [ideaId]="i.id" [canRerun]="canEdit()" />
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>Suggested improvements</h3><span class="xs muted">Claude</span></div>
+              <app-ai-improvements [ideaId]="i.id" />
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>Cost & feasibility</h3><span class="xs muted">Claude</span></div>
+              <app-ai-feasibility-cost [ideaId]="i.id" />
+            </div>
+            @if (i.status !== 'Draft') {
+              <div class="card">
+                <div class="card-head"><h3>Similar ideas</h3><span class="xs muted">AI overlap detection</span></div>
+                <app-ai-similar [ideaId]="i.id" [reviewer]="reviewer()" />
+              </div>
+            }
+          } @else {
+            <div class="card">
+              <div class="card-head"><h3 class="row gap-6"><svg icon="sparkles"></svg> AI review</h3></div>
+              <div class="small muted">The AI review is shared with the author and the review committee.</div>
             </div>
           }
           @if (projects().length) {
@@ -212,6 +197,7 @@ export class IdeaDetailComponent {
   protected readonly store = inject(IdeaStore);
   private readonly auth = inject(AuthService);
   private readonly toast = inject(ToastService);
+  private readonly ai = inject(AiService);
 
   protected readonly idea = computed(() => this.store.byId(this.ideaId()));
   protected readonly reviewer = this.auth.isReviewer;
@@ -223,13 +209,12 @@ export class IdeaDetailComponent {
   protected readonly description = computed(() => descriptionOf(this.idea()!));
   protected readonly tone = computed(() => deptTone(this.idea()!.department));
   protected readonly icon = computed(() => deptIcon(this.idea()!.department));
-  protected readonly score = computed(() => Number(score10(scorecard(this.idea()!).overall)));
-  protected readonly verdict = computed(() => {
-    const s = this.score();
-    return s >= 7.5 ? VERDICT.green : s >= 5.5 ? VERDICT.amber : VERDICT.red;
-  });
-  protected readonly suggestions = computed(() => suggestionsFor(this.idea()!, this.store.shared()).map((s) => s.text));
-  protected readonly plan = computed(() => howPlan(this.idea()!, this.store.shared(), this.store.projects()));
+  /** Claude's review is for the author and reviewers only (the backend enforces the same rule). */
+  protected readonly canSeeAi = computed(() => this.mine() || this.reviewer());
+  /** Claude's next clarifying question that has not been answered yet. */
+  protected readonly claudeQuestion = computed(() =>
+    nextClaudeQuestion(this.ai.review(this.ideaId())(), this.idea()?.answers.map((a) => a.question) ?? []),
+  );
   protected readonly projects = computed(() => this.store.projects().filter((p) => p.ideaIds.includes(this.ideaId())));
   protected readonly when = formatDateTime;
 
@@ -238,12 +223,7 @@ export class IdeaDetailComponent {
   protected readonly reply = signal('');
 
   protected aiMessage(): string {
-    const i = this.idea()!;
-    const q = nextQuestion(i);
-    if (q) return QUESTIONS[q];
-    return i.answers.length > i.evaluatedAnswers
-      ? 'Thanks, I have what I need. Press Re-run to rescore.'
-      : 'No open questions: the evaluation is up to date. Anything else reviewers should know?';
+    return this.claudeQuestion() ?? 'No open questions from the AI review. Anything else reviewers should know (pilot team, target date, costs)?';
   }
 
   protected async answer(): Promise<void> {
@@ -251,20 +231,15 @@ export class IdeaDetailComponent {
     const i = this.idea()!;
     if (!text) return;
     this.busy.set(true);
-    const ok = await this.store.answerFollowUp(i.id, nextQuestion(i) ?? 'detail', text);
+    // The backend stores the answer and starts a new Claude review that reads it.
+    const ok = await this.store.answerFollowUp(i.id, 'detail', text, this.claudeQuestion() ?? undefined);
     if (ok) {
       this.reply.set('');
-      const change = await this.store.updateEvaluation(i.id);
-      if (change) this.toast.show(`Thanks: AI re-scored your idea (${score10(change.before)} → ${score10(change.after)}/10)`);
+      void this.store.updateEvaluation(i.id); // keeps the stored rules-based score current for dashboards
+      this.ai.expect(i.id);
+      this.toast.show('Thanks: Claude is re-reviewing your idea with this answer.');
     }
     this.busy.set(false);
-  }
-
-  protected async rerun(): Promise<void> {
-    this.busy.set(true);
-    const change = await this.store.updateEvaluation(this.idea()!.id);
-    this.busy.set(false);
-    if (change) this.toast.show(`AI evaluation updated: ${score10(change.before)} → ${score10(change.after)}/10`);
   }
 
   protected async toFinalReview(): Promise<void> {

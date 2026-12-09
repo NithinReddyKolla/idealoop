@@ -65,6 +65,13 @@ class ImplementationOut(Camel):
     metrics: list[MetricOut]
 
 
+class TagOut(Camel):
+    slug: str
+    label: str
+    facet: str
+    source: Literal["ai", "author", "reviewer"]
+
+
 class IdeaOut(Camel):
     id: str  # the IDEA-001 code
     title: str
@@ -85,6 +92,7 @@ class IdeaOut(Camel):
     decision_rationale: str = ""
     revision: int = 1  # 1 + times the author adjusted and reshared the idea with AI
     implementation: ImplementationOut | None = None
+    tags: list[TagOut] = []  # active tags, without ones a person removed
 
 
 # ---------- requests ----------

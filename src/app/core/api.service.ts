@@ -20,6 +20,7 @@ import type {
   ProjectHealth,
   ProjectStatus,
   Reports,
+  TagInfo,
   TaskStatus,
 } from './models';
 
@@ -141,6 +142,17 @@ export class Api {
   }
   saveMetrics(id: string, form: MetricsForm): Observable<Idea[]> {
     return this.http.put<Idea[]>(`${this.base}/ideas/${id}/metrics`, form);
+  }
+
+  // ---------- tags ----------
+  tags(): Observable<TagInfo[]> {
+    return this.http.get<TagInfo[]>(`${this.base}/tags`);
+  }
+  addTag(id: string, slug: string): Observable<Idea[]> {
+    return this.http.post<Idea[]>(`${this.base}/ideas/${id}/tags`, { slug });
+  }
+  removeTag(id: string, slug: string): Observable<Idea[]> {
+    return this.http.delete<Idea[]>(`${this.base}/ideas/${id}/tags/${encodeURIComponent(slug)}`);
   }
 
   // ---------- projects ----------

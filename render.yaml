@@ -21,3 +21,14 @@ services:
         generateValue: true
       - key: DEMO_LOGINS         # Quick Demo buttons (Reviewer / Submitter, no password); "false" hides them
         value: "true"
+      # ---- AI service (mounted in this container at /ai-svc) ----
+      - key: AI_SERVICE_TOKEN    # shared secret between the backend and the AI service; Render generates it
+        generateValue: true
+      - key: STORE_BACKEND       # the AI service reads ideas from DATABASE_URL and writes only the `ai` schema
+        value: postgres
+      - key: SEED_SAMPLE_DATA
+        value: "false"
+      - key: LLM_PROVIDER
+        value: openai
+      - key: OPENAI_API_KEY      # paste it in Render; never commit it
+        sync: false

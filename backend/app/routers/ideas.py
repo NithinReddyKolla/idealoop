@@ -5,7 +5,7 @@ Every write returns the affected ideas in the same shape as GET /ideas.
 """
 import json
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -13,6 +13,7 @@ from ..auth import current_user, ensure_owner, reviewer
 from ..db import get_session
 from ..models import Comment, Idea, IdeaAnswer, IdeaEvent, IdeaLike, User
 from ..schemas import AnswerCreate, EvaluationIn, IdeaCreate, IdeaOut, IdeaRevise, LikeOut, RelationCreate
+from .. import ai_client
 from .. import services as svc
 
 router = APIRouter(prefix="/ideas", tags=["ideas"])
@@ -40,7 +41,8 @@ def get_idea(code: str, s: Session = Depends(get_session), user: User = Depends(
 
 
 @router.post("", response_model=list[IdeaOut], status_code=201)
-def submit_idea(body: IdeaCreate, s: Session = Depends(get_session), user: User = Depends(current_user)):
+def submit_idea(body: IdeaCreate, background: BackgroundTasks, s: Session = Depends(get_session),
+                user: User = Depends(current_user)):
     """Share for AI review (status Submitted), or "Save draft" (status Draft, visible only to the author)."""
     status = "Draft" if body.draft else "Submitted"
     idea = Idea(
@@ -75,6 +77,8 @@ def submit_idea(body: IdeaCreate, s: Session = Depends(get_session), user: User 
         svc.log(s, idea, "OverlapFlagged", f"AI flagged overlap with {other.code}", system)
         svc.log(s, other, "OverlapFlagged", f"AI flagged overlap with {idea.code}", system)
 
+    if not body.draft:
+        background.add_task(ai_client.start_review_quietly, idea.code)  # runs after the commit
     return svc.respond(s, idea, other)  # the new idea is always first
 
 
@@ -82,7 +86,8 @@ EDITABLE = ("Draft", "Submitted", "Needs Revision", "Under Review", "Parked")
 
 
 @router.put("/{code}", response_model=list[IdeaOut])
-def revise_idea(code: str, body: IdeaRevise, s: Session = Depends(get_session), user: User = Depends(current_user)):
+def revise_idea(code: str, body: IdeaRevise, background: BackgroundTasks, s: Session = Depends(get_session),
+                user: User = Depends(current_user)):
     """Adjust & reshare with AI: saves the new text as the next revision and stores the new scorecard.
     An idea sent back for revision returns to Submitted."""
     idea = _readable(s, code, user)
@@ -103,15 +108,18 @@ def revise_idea(code: str, body: IdeaRevise, s: Session = Depends(get_session), 
         if body.evaluation.answer_count > answers:
             raise HTTPException(400, f"answerCount {body.evaluation.answer_count} is more than the {answers} answers saved.")
         svc.save_evaluation(s, idea, body.evaluation)
+    background.add_task(ai_client.start_review_quietly, idea.code)
     return svc.respond(s, idea)
 
 
 @router.post("/{code}/answers", response_model=list[IdeaOut], status_code=201)
-def answer_follow_up(code: str, body: AnswerCreate, s: Session = Depends(get_session), user: User = Depends(current_user)):
+def answer_follow_up(code: str, body: AnswerCreate, background: BackgroundTasks, s: Session = Depends(get_session),
+                     user: User = Depends(current_user)):
     idea = _readable(s, code, user)
     ensure_owner(user, idea)
     seq = (s.scalar(select(func.max(IdeaAnswer.seq)).where(IdeaAnswer.idea_id == idea.id)) or 0) + 1
     s.add(IdeaAnswer(idea_id=idea.id, seq=seq, kind=body.kind, question=body.question, answer=body.answer))
+    background.add_task(ai_client.start_review_quietly, idea.code)  # Claude reads the answers too
     return svc.respond(s, idea)
 
 

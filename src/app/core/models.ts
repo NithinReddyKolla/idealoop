@@ -60,6 +60,30 @@ export interface Implementation {
   metrics: Metric[];
 }
 
+export type TagFacet = 'type' | 'priority' | 'topic' | 'tech' | 'beneficiary';
+export const TAG_FACETS: Array<[TagFacet, string]> = [
+  ['type', 'Type'],
+  ['priority', 'Company priority'],
+  ['topic', 'Topic'],
+  ['tech', 'Technology'],
+  ['beneficiary', 'Who benefits'],
+];
+
+/** A tag on an idea. `ai` = suggested by AI Triage (replaced when it re-runs); author/reviewer = a person's choice. */
+export interface IdeaTag {
+  slug: string;
+  label: string;
+  facet: TagFacet;
+  source: 'ai' | 'author' | 'reviewer';
+}
+
+/** An entry of the fixed tag list. */
+export interface TagInfo {
+  slug: string;
+  label: string;
+  facet: TagFacet;
+}
+
 export interface Idea {
   id: string;
   title: string;
@@ -86,6 +110,8 @@ export interface Idea {
   /** 1 + times the idea was adjusted and reshared with AI. */
   revision: number;
   implementation?: Implementation | null;
+  /** Active tags, AI-suggested and person-made (removed ones are not included). */
+  tags?: IdeaTag[];
 }
 
 export interface IdeaDraft {

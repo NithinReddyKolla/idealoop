@@ -48,3 +48,8 @@ backend/.env.*
 !backend/.env.example
 **/__pycache__/
 *.pyc
+
+# Local secrets (API keys) at the repo root
+.env
+.env.*
+!.env.example

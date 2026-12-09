@@ -3,6 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { debounceTime } from 'rxjs';
+import { AiService, type SimilarHit } from '../../core/ai.service';
 import { Api } from '../../core/api.service';
 import { IdeaStore } from '../../core/idea-store.service';
 import { ToastService } from '../../core/toast.service';
@@ -89,7 +90,21 @@ const TIPS: Array<[string, string, string]> = [
               </div>
             }
             <div class="callout warn mt-12" style="padding: 8px 10px"><svg icon="message" class="sm"></svg><span class="small"><b>AI asks:</b> {{ ai.question }}</span></div>
-            @if (ai.similar.length) {
+            @if (semantic(); as sem) {
+              @if (sem.hint) {
+                <div class="callout bad mt-12" style="padding: 8px 10px"><svg icon="alert" class="sm"></svg><span class="small">{{ sem.hint }}</span></div>
+              }
+              @if (sem.hits.length) {
+                <div class="section-title mt-16">Similar existing ideas</div>
+                @for (h of sem.hits; track h.idea_id) {
+                  <a class="list-item" style="padding: 8px 0" [routerLink]="['/ideas', h.idea_id]" target="_blank">
+                    <span class="list-icon" [class.tone-red]="sem.likely && $first" [class.tone-amber]="!(sem.likely && $first)"><svg icon="link"></svg></span>
+                    <div class="grow"><div class="small bold truncate">{{ h.title }}</div><div class="xs muted">{{ h.idea_id }} · {{ h.department }}</div></div>
+                    <span class="pill s-UnderReview" data-tip="Semantic similarity (meaning, not just shared words)">{{ pct(h.similarity) }}%</span>
+                  </a>
+                }
+              }
+            } @else if (ai.similar.length) {
               <div class="section-title mt-16">Similar ideas</div>
               @for (m of ai.similar; track m.id) {
                 <a class="list-item" style="padding: 8px 0" [routerLink]="['/ideas', m.id]" target="_blank">
@@ -127,6 +142,11 @@ export class SubmitIdeaComponent {
   private readonly api = inject(Api);
   private readonly toast = inject(ToastService);
   private readonly router = inject(Router);
+  private readonly ai = inject(AiService);
+
+  /** Semantic duplicate check from the AI service (embeddings, no Claude call), refreshed as the form settles. */
+  protected readonly semantic = signal<{ hits: SimilarHit[]; likely: boolean; hint: string | null } | null>(null);
+  private similarSeq = 0;
 
   protected readonly departments = DEPARTMENTS;
   protected readonly max = MAX_DESCRIPTION_WORDS;
@@ -137,6 +157,7 @@ export class SubmitIdeaComponent {
   protected readonly words = computed(() => wordCount(this.description()));
   protected readonly busy = signal(false);
   protected readonly tried = signal(false);
+  protected readonly pct = (s: number) => Math.round(s * 100);
 
   /** The form, settled for 400 ms, so the AI panel does not recompute on every key. */
   private readonly settled = toSignal(
@@ -174,10 +195,24 @@ export class SubmitIdeaComponent {
   });
 
   constructor() {
+    toObservable(this.settled)
+      .pipe(debounceTime(300))
+      .subscribe((v) => void this.checkSimilar(v?.title ?? '', v?.description ?? ''));
     // Start with the user's own department.
     void this.store.call(this.api.profile()).then((p) => {
       if (p && DEPARTMENTS.includes(p.department) && !this.title() && !this.description()) this.department.set(p.department);
     });
+  }
+
+  private async checkSimilar(title: string, description: string): Promise<void> {
+    const seq = ++this.similarSeq;
+    if (title.trim().length + description.trim().length < 15) return this.semantic.set(null);
+    try {
+      const r = await this.ai.similar(title, description);
+      if (seq === this.similarSeq) this.semantic.set({ hits: r.similarIdeas.slice(0, 3), likely: r.likelyDuplicate, hint: r.hint });
+    } catch {
+      if (seq === this.similarSeq) this.semantic.set(null); // AI service down: the built-in matches below still show
+    }
   }
 
   protected async submit(asDraft: boolean): Promise<void> {
@@ -188,7 +223,8 @@ export class SubmitIdeaComponent {
     const id = await this.store.submitIdea(draftFrom(this.title(), this.department(), this.description()), asDraft);
     this.busy.set(false);
     if (!id) return;
-    this.toast.show(asDraft ? 'Draft saved.' : "Idea submitted: here's your AI review!");
+    if (!asDraft) this.ai.expect(id); // the backend has started the Claude review
+    this.toast.show(asDraft ? 'Draft saved.' : 'Idea submitted: Claude is reviewing it now.');
     this.router.navigate(['/ideas', id]);
   }
 }

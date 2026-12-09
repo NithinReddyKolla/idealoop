@@ -1,13 +1,15 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { AiService } from '../../core/ai.service';
+import { errorMessage } from '../../core/api.service';
 import { IdeaStore } from '../../core/idea-store.service';
 import { ToastService } from '../../core/toast.service';
 import { formatDateTime } from '../../core/date';
 import { descriptionOf, type Decision } from '../../core/models';
-import { score10, scorecard, similarIdeas } from '../../core/scorecard';
 import { EmptyComponent, IconComponent, LoadingComponent, PillComponent } from '../../ui/ui';
-import { CommentsComponent, ScorecardComponent, SimilarListComponent, TimelineComponent } from '../ideas/idea-parts';
+import { AiEvaluationComponent, AiFeasibilityCostComponent, AiImprovementsComponent, AiRecommendationComponent, AiSimilarComponent } from '../ideas/ai-review';
+import { CommentsComponent, IdeaTagsComponent, TimelineComponent } from '../ideas/idea-parts';
 import { CreateProjectComponent } from '../projects/create-project.component';
 import { DeliveryTrackerComponent } from './delivery-tracker.component';
 
@@ -22,9 +24,13 @@ import { DeliveryTrackerComponent } from './delivery-tracker.component';
     PillComponent,
     EmptyComponent,
     LoadingComponent,
-    ScorecardComponent,
-    SimilarListComponent,
+    AiEvaluationComponent,
+    AiRecommendationComponent,
+    AiSimilarComponent,
+    AiImprovementsComponent,
+    AiFeasibilityCostComponent,
     TimelineComponent,
+    IdeaTagsComponent,
     CommentsComponent,
     CreateProjectComponent,
     DeliveryTrackerComponent,
@@ -43,6 +49,7 @@ import { DeliveryTrackerComponent } from './delivery-tracker.component';
         <div>
           <div class="row wrap gap-6"><h1>{{ i.title }}</h1><span pill="status" [value]="i.status"></span></div>
           <div class="sub">Submitted by <b>{{ i.submittedBy }}</b> on {{ when(i.submittedAt) }} · {{ i.department }} · {{ i.id }} · v{{ i.revision }}</div>
+          <div class="mt-8"><app-idea-tags [idea]="i" [canEdit]="i.status !== 'Draft'" /></div>
         </div>
         <div class="row">
           <a class="btn" [routerLink]="['/ideas', i.id]"><svg icon="eye"></svg> Author view</a>
@@ -68,14 +75,8 @@ import { DeliveryTrackerComponent } from './delivery-tracker.component';
           </div>
 
           <div class="card">
-            <div class="card-head"><h3 class="row gap-6"><svg icon="sparkles"></svg> AI suggested evaluation</h3><span class="pill s-Submitted">{{ score() }}/10</span></div>
-            <app-scorecard [idea]="i" [compact]="true" />
-            @if (overlap(); as o) {
-              <div class="callout warn mt-12">
-                <svg icon="alert"></svg>
-                <div class="small"><b>Potential overlap</b><div>Similar to “{{ o.title }}” ({{ o.id }}, {{ o.pct }}% match). {{ o.explanation }}</div></div>
-              </div>
-            }
+            <app-ai-evaluation [ideaId]="i.id" [canRerun]="true" [compact]="true" />
+            <div class="mt-12"><app-ai-recommendation [ideaId]="i.id" (useRationale)="rationale.set($event); invalid.set(false)" /></div>
             <hr class="sep" />
             <div class="field">
               <label for="revComment">Reviewer comment / rationale</label>
@@ -111,12 +112,42 @@ import { DeliveryTrackerComponent } from './delivery-tracker.component';
 
         <div class="grid g-2 mt-20">
           <div class="card">
-            <div class="card-head"><h3>Committee discussion</h3><span class="xs muted">{{ i.comments.length }} comment(s)</span></div>
+            <div class="card-head">
+              <h3>Committee discussion</h3>
+              <div class="row gap-6">
+                <span class="xs muted">{{ i.comments.length }} comment(s)</span>
+                @if (i.comments.length) {
+                  <button type="button" class="btn ghost sm" [disabled]="summarising()" (click)="summarise()"><svg icon="sparkles" class="sm"></svg> Summarise</button>
+                }
+              </div>
+            </div>
+            @if (summary(); as sm) {
+              <div class="callout info mb-12">
+                <svg icon="sparkles" class="sm"></svg>
+                <div class="small">
+                  <b>Claude's decision brief</b> · leaning: {{ sm['recommended_decision'] }}
+                  <div class="mt-4">{{ sm['decision_brief'] }}</div>
+                  @for (q of asList(sm['open_questions']); track q) { <div class="xs mt-4">? {{ q }}</div> }
+                  @for (d of asList(sm['unresolved_disagreements']); track d) { <div class="xs mt-4">⚠ {{ d }}</div> }
+                </div>
+              </div>
+            }
             <app-comments [ideaId]="i.id" [comments]="i.comments" placeholder="Add feedback for the author and committee…" />
           </div>
           <div class="card">
-            <div class="card-head"><h3>Similar ideas</h3><span class="xs muted">Link related ideas or merge duplicates</span></div>
-            <app-similar-list [idea]="i" [reviewer]="true" />
+            <div class="card-head"><h3>Similar ideas</h3><span class="xs muted">Claude overlap detection · link or merge</span></div>
+            <app-ai-similar [ideaId]="i.id" [reviewer]="true" />
+          </div>
+        </div>
+
+        <div class="grid g-2 mt-20">
+          <div class="card">
+            <div class="card-head"><h3>Improvements for the author</h3><span class="xs muted">Claude</span></div>
+            <app-ai-improvements [ideaId]="i.id" />
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Cost & feasibility</h3><span class="xs muted">Claude</span></div>
+            <app-ai-feasibility-cost [ideaId]="i.id" />
           </div>
         </div>
 
@@ -137,30 +168,29 @@ export class ReviewWorkspaceComponent {
 
   protected readonly store = inject(IdeaStore);
   private readonly toast = inject(ToastService);
+  private readonly ai = inject(AiService);
 
   protected readonly idea = computed(() => this.store.byId(this.ideaId()));
   protected readonly description = computed(() => descriptionOf(this.idea()!));
-  protected readonly score = computed(() => score10(scorecard(this.idea()!).overall));
   protected readonly projects = computed(() => this.store.projects().filter((p) => p.ideaIds.includes(this.ideaId())));
-  protected readonly overlap = computed(() => {
-    const i = this.idea()!;
-    const top = similarIdeas(i, this.store.shared().filter((x) => x.id !== i.id))[0];
-    if (!top || top.score < 0.4) return null;
-    const shared = top.shared.slice(0, 3).join(', ').toLowerCase();
-    return { id: top.idea.id, title: top.idea.title, pct: Math.round(top.score * 100), explanation: shared ? `Both cover ${shared}.` : '' };
-  });
   protected readonly when = formatDateTime;
 
   protected readonly rationale = signal('');
   protected readonly invalid = signal(false);
   protected readonly busy = signal(false);
   protected readonly creating = signal(false);
+  protected readonly summarising = signal(false);
+  protected readonly summary = signal<Record<string, unknown> | null>(null);
+  protected readonly asList = (v: unknown) => (Array.isArray(v) ? (v as string[]) : []);
 
   constructor() {
     // Start from the last decision's rationale when another idea is opened.
     effect(() => {
       const id = this.ideaId();
-      untracked(() => this.rationale.set(this.store.byId(id)?.decisionRationale ?? ''));
+      untracked(() => {
+        this.rationale.set(this.store.byId(id)?.decisionRationale ?? '');
+        this.summary.set(null);
+      });
     });
   }
 
@@ -180,6 +210,16 @@ export class ReviewWorkspaceComponent {
     const ok = await this.store.decide(this.ideaId(), decision, rationale);
     this.busy.set(false);
     if (ok) this.toast.show(`Decision saved: ${decision}`);
+  }
+
+  protected async summarise(): Promise<void> {
+    this.summarising.set(true);
+    try {
+      this.summary.set(await this.ai.committeeSummary(this.ideaId()));
+    } catch (e) {
+      this.toast.error(errorMessage(e));
+    }
+    this.summarising.set(false);
   }
 
   protected async startReview(): Promise<void> {

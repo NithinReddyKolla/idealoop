@@ -3,7 +3,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 import { IdeaStore } from '../../core/idea-store.service';
 import { ago, formatDate } from '../../core/date';
-import { DEPARTMENTS, STATUS_OPTIONS, descriptionOf, type Idea } from '../../core/models';
+import { DEPARTMENTS, STATUS_OPTIONS, TAG_FACETS, descriptionOf, type Idea } from '../../core/models';
 import { AvatarComponent, EmptyComponent, IconComponent, LoadingComponent, PillComponent } from '../../ui/ui';
 import { ideaScore } from './idea-parts';
 
@@ -17,10 +17,12 @@ interface Filters {
   mine: boolean;
   q: string;
   view: 'cards' | 'table';
+  /** A tag slug, or '' for all tags. */
+  tag: string;
 }
 
 /** Kept while the app is open, like the original. */
-let saved: Filters = { department: '', status: '', sort: 'newest', mine: false, q: '', view: 'cards' };
+let saved: Filters = { department: '', status: '', sort: 'newest', mine: false, q: '', view: 'cards', tag: '' };
 
 interface Row {
   idea: Idea;
@@ -66,6 +68,16 @@ interface Row {
           <option value="popular">Most supported</option>
           <option value="score">Highest AI score</option>
         </select>
+        <select class="select" style="width: 180px" aria-label="Tag" [value]="f().tag" (focus)="store.loadTags()" (change)="set({ tag: $any($event.target).value })">
+          <option value="">All tags</option>
+          @for (g of tagGroups(); track g.facet) {
+            <optgroup [label]="g.label">
+              @for (t of g.tags; track t.slug) {
+                <option [value]="t.slug" [selected]="t.slug === f().tag">{{ t.label }}</option>
+              }
+            </optgroup>
+          }
+        </select>
         <label class="row small bold" style="gap: 6px; cursor: pointer"><input type="checkbox" [checked]="f().mine" (change)="set({ mine: $any($event.target).checked })" /> My ideas</label>
         <div class="search grow" style="max-width: 320px">
           <svg icon="search"></svg>
@@ -91,6 +103,13 @@ interface Row {
           <div class="card clickable idea-card" role="link" tabindex="0" (click)="open(r.idea)" (keydown.enter)="open(r.idea)">
             <div class="row between top"><h4 class="clamp-2">{{ r.idea.title }}</h4><span pill="status" [value]="r.idea.status"></span></div>
             <div class="small muted clamp-3">{{ r.summary }}</div>
+            @if (r.idea.tags?.length) {
+              <div class="row wrap gap-4 mt-8">
+                @for (t of r.idea.tags!.slice(0, 3); track t.slug) {
+                  <span class="tag" [class.gray]="t.facet !== 'type'">{{ t.label }}</span>
+                }
+              </div>
+            }
             <div class="row wrap gap-6">
               <span class="tag">{{ r.idea.department }}</span>
               <span class="tag gray">AI {{ r.score }}/10</span>
@@ -142,7 +161,11 @@ export class LibraryComponent {
   protected readonly statuses = STATUS_OPTIONS;
   protected readonly ago = ago;
   protected readonly formatDate = formatDate;
-  protected readonly f = signal<Filters>(saved);
+  protected readonly f = signal<Filters>({ ...saved, tag: saved.tag ?? '' });
+  /** Tags in use on the visible ideas first; the full list once loaded. */
+  protected readonly tagGroups = computed(() =>
+    TAG_FACETS.map(([facet, label]) => ({ facet, label, tags: this.store.tagList().filter((t) => t.facet === facet) })).filter((g) => g.tags.length),
+  );
 
   protected readonly rows = computed<Row[]>(() => {
     const f = this.f();
@@ -154,6 +177,7 @@ export class LibraryComponent {
     else if (f.status && f.status !== 'Draft') list = list.filter((i) => i.status === f.status);
     if (f.department) list = list.filter((i) => i.department === f.department);
     if (f.mine) list = list.filter((i) => i.submittedBy.toLowerCase() === me);
+    if (f.tag) list = list.filter((i) => (i.tags ?? []).some((t) => t.slug === f.tag));
     if (q) list = list.filter((i) => [i.id, i.title, i.problem, i.solution, i.submittedBy, i.department].some((x) => x.toLowerCase().includes(q)));
     const rows = list.map((idea) => ({
       idea,
@@ -180,6 +204,7 @@ export class LibraryComponent {
 
   constructor() {
     // Links from the dashboard set filters with ?mine=1&status=…&department=…
+    void this.store.loadTags();
     const qp = inject(ActivatedRoute).snapshot.queryParamMap;
     if (qp.keys.length) {
       this.set({ mine: qp.get('mine') === '1', status: qp.get('status') ?? '', department: qp.get('department') ?? '' });

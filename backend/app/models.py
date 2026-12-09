@@ -64,6 +64,7 @@ class Idea(Base):
     events: Mapped[list["IdeaEvent"]] = relationship(order_by=lambda: (IdeaEvent.created_at, IdeaEvent.id))
     implementation: Mapped["Implementation | None"] = relationship()
     likes: Mapped[list["IdeaLike"]] = relationship(order_by=lambda: IdeaLike.created_at)
+    tags: Mapped[list["IdeaTag"]] = relationship(viewonly=True)
 
 
 class IdeaAnswer(Base):
@@ -188,6 +189,31 @@ class ImpactMetric(Base):
     planned_value: Mapped[Decimal] = mapped_column("PlannedValue", Numeric(12, 2))
     actual_value: Mapped[Decimal] = mapped_column("ActualValue", Numeric(12, 2), default=Decimal(0))
     updated_at: Mapped[datetime] = mapped_column("UpdatedAt", DateTime, default=utcnow, onupdate=utcnow)
+
+
+class Tag(Base):
+    __tablename__ = "Tags"
+
+    id: Mapped[int] = mapped_column("Id", Integer, primary_key=True)
+    slug: Mapped[str] = mapped_column("Slug", String(60))
+    label: Mapped[str] = mapped_column("Label", Unicode(100))
+    facet: Mapped[str] = mapped_column("Facet", String(20))
+    status: Mapped[str] = mapped_column("Status", String(10), default="active")
+    merged_into_id: Mapped[int | None] = mapped_column("MergedIntoId", ForeignKey("Tags.Id"))
+    created_at: Mapped[datetime] = mapped_column("CreatedAt", DateTime, default=utcnow)
+
+
+class IdeaTag(Base):
+    __tablename__ = "IdeaTags"
+
+    idea_id: Mapped[int] = mapped_column("IdeaId", ForeignKey("Ideas.Id", ondelete="CASCADE"), primary_key=True)
+    tag_id: Mapped[int] = mapped_column("TagId", ForeignKey("Tags.Id"), primary_key=True)
+    source: Mapped[str] = mapped_column("Source", String(10))
+    confidence: Mapped[Decimal | None] = mapped_column("Confidence", Numeric(4, 3))
+    removed: Mapped[bool] = mapped_column("Removed", default=False)
+    created_at: Mapped[datetime] = mapped_column("CreatedAt", DateTime, default=utcnow)
+
+    tag: Mapped[Tag] = relationship()
 
 
 class IdeaLike(Base):

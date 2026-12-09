@@ -1,6 +1,6 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { firstValueFrom, type Observable } from 'rxjs';
-import type { AnswerKind, Decision, Idea, IdeaDraft, NewProject, Person, Project, ProjectDetail } from './models';
+import type { AnswerKind, Decision, Idea, IdeaDraft, NewProject, Person, Project, ProjectDetail, TagInfo } from './models';
 import { QUESTIONS, scorecard, similarIdeas, suggestionsFor } from './scorecard';
 import { OVERLAP_AT } from './engine';
 import { Api, errorMessage, type DeliveryForm, type EvaluationSnapshot, type MetricsForm, type OverlapSnapshot } from './api.service';
@@ -150,8 +150,9 @@ export class IdeaStore {
     return saved ? { before, after } : null;
   }
 
-  async answerFollowUp(id: string, kind: AnswerKind, answer: string): Promise<boolean> {
-    const question = kind === 'detail' ? 'Anything else reviewers should know?' : QUESTIONS[kind];
+  /** `question` is the text that was asked (e.g. Claude's clarifying question); defaults to the built-in one. */
+  async answerFollowUp(id: string, kind: AnswerKind, answer: string, question?: string): Promise<boolean> {
+    question ??= kind === 'detail' ? 'Anything else reviewers should know?' : QUESTIONS[kind];
     return !!(await this.send(this.api.answer(id, kind, question, answer)));
   }
 
@@ -183,6 +184,29 @@ export class IdeaStore {
   /** Merges `id` into `otherId`: the idea is parked and points to the other one. */
   async merge(id: string, otherId: string): Promise<boolean> {
     return !!(await this.send(this.api.merge(id, otherId)));
+  }
+
+  // ---------- tags ----------
+
+  /** The fixed tag list (loaded once, on first use). */
+  readonly tagList = signal<TagInfo[]>([]);
+  private tagsLoading = false;
+
+  async loadTags(): Promise<void> {
+    if (this.tagList().length || this.tagsLoading) return;
+    this.tagsLoading = true;
+    const tags = await this.call(this.api.tags());
+    if (tags) this.tagList.set(tags);
+    this.tagsLoading = false;
+  }
+
+  async addTag(id: string, slug: string): Promise<boolean> {
+    return !!(await this.send(this.api.addTag(id, slug)));
+  }
+
+  /** Removed tags stay removed: AI Triage will not add them back. */
+  async removeTag(id: string, slug: string): Promise<boolean> {
+    return !!(await this.send(this.api.removeTag(id, slug)));
   }
 
   async addComment(id: string, text: string): Promise<boolean> {
