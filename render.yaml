@@ -1,0 +1,23 @@
+# Render Blueprint: New > Blueprint > pick this repo > Apply.
+# Render asks for the values marked sync: false when you apply it.
+services:
+  - type: web
+    name: ideasphere
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL        # Supabase > Connect > Session pooler (with your database password filled in)
+        sync: false
+      - key: ADMIN_PASSWORD      # creates the "Admin" login on first start
+        sync: false
+      - key: REVIEWER_PASSWORD   # creates the "Reviewer" login on first start (optional)
+        sync: false
+      - key: SUBMITTER_PASSWORD  # creates the "Submitter" login on first start (optional)
+        sync: false
+      - key: AUTH_SECRET         # signs login tokens; Render generates a random one
+        generateValue: true
+      - key: DEMO_LOGINS         # Quick Demo buttons (Reviewer / Submitter, no password); "false" hides them
+        value: "true"

@@ -1,0 +1,21 @@
+@'
+node_modules
+.angular
+.vscode
+.git
+.gitignore
+.venv
+venv
+**/.venv
+**/venv
+**/__pycache__
+**/*.pyc
+.env
+.env.*
+**/.env
+**/.env.*
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+*.log
+'@ | Set-Content -Path .dockerignore -Encoding ascii
