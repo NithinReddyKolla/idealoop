@@ -206,6 +206,19 @@ def get_index() -> OverlapIndex:
     return _index
 
 
+def index_match(idea_id: str) -> Optional[dict]:
+    """The closest duplicate or overlapping idea from the similarity index alone: the same pair score and labels the
+    Overlap step uses, without its AI judge. For the reviewer queue when the Overlap step did not run (an idea
+    Triage stopped as too vague, or one not reviewed yet). None when nothing is close enough."""
+    me = _index.entries.get(idea_id)
+    if me is None or not me.text_vec:
+        return None
+    for c in _index.candidates(me):  # best first: duplicate, then overlapping, by score
+        if c.relation in ("duplicate", "overlapping"):
+            return {"idea_id": c.entry.id, "similarity": round(c.score, 3), "relation": c.relation, "source": "index"}
+    return None
+
+
 # --------------------------------------------------------------------------- pipeline step
 
 async def index_idea(store: Store, idea: Idea, tri=None) -> Entry:

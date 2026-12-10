@@ -92,6 +92,7 @@ class IdeaOut(Camel):
     liked_by: list[str] = []  # names of the people who support the idea
     decision_rationale: str = ""
     revision: int = 1  # 1 + times the author adjusted and reshared the idea with AI
+    stage_since: str = ""  # when it entered its current stage (Submitted + Under Review = one stage, with the committee)
     implementation: ImplementationOut | None = None
     tags: list[TagOut] = []  # active tags, without ones a person removed
 

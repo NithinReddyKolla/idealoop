@@ -18,6 +18,8 @@ from idealoop_ai.models import Review
 # Phase C Assess criteria; reviews from before Phase C used "cost_effort" for cost effectiveness.
 ASSESS_CRITERIA = ("business_impact", "strategic_alignment", "feasibility", "cost_effectiveness", "innovation", "clarity")
 ALIASES = {"cost_effort": "cost_effectiveness"}
+# Strongest relation first, then similarity (as the overlap index orders its candidates).
+RELATION_RANK = {"duplicate": 0, "overlapping": 1, "related": 2, "unrelated": 3}
 
 
 def weights() -> dict[str, float]:
@@ -99,8 +101,8 @@ def queue_entry(review: Optional[Review]) -> dict[str, Any]:
     for name in ("overlap", "duplicate"):
         run = review.agents.get(name)
         if run and run.status == "completed" and run.result and run.result.get("matches"):
-            top = max(run.result["matches"], key=lambda m: m.get("similarity") or 0)
-            out["top_match"] = {"idea_id": top["idea_id"], "similarity": top.get("similarity"), "relation": top.get("relation")}
+            top = min(run.result["matches"], key=lambda m: (RELATION_RANK.get(m.get("relation"), 4), -(m.get("similarity") or 0)))
+            out["top_match"] = {"idea_id": top["idea_id"], "similarity": top.get("similarity"), "relation": top.get("relation"), "source": "ai"}
             break
     out["review_id"] = review.id
     return out

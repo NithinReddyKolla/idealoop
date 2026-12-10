@@ -51,3 +51,17 @@ export const monthLabel = (key: string) => MONTHS[Number(key.slice(5, 7)) - 1] ?
 
 /** Before today (a due date that has passed). */
 export const isPast = (date: string) => !!date && date < today();
+
+/** Working days (Mon–Fri) from a date until today; 0 on the same day. The brief promises a decision within 5. */
+export function workingDaysSince(s: string | null | undefined): number {
+  const d = parseDate(s);
+  if (!d) return 0;
+  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const now = new Date();
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let n = 0;
+  for (let x = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1); x <= end; x.setDate(x.getDate() + 1)) {
+    if (x.getDay() !== 0 && x.getDay() !== 6) n++;
+  }
+  return n;
+}

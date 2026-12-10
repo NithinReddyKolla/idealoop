@@ -329,8 +329,21 @@ async def latest_review(
 @app.get("/scores", tags=["reviews"], dependencies=[api])
 async def scores(store: Store = Depends(store_dep)):
     """R2, reviewers only (the backend checks): every idea's priority score, band, AI recommendation and
-    closest match, from its newest finished review. One query; no AI call."""
-    return {idea_id: queue_entry(review) for idea_id, review in (await store.settled_reviews()).items()}
+    closest match, from its newest finished review. One query; no AI call.
+
+    When the Overlap step did not run (Triage stopped the idea as too vague, or it was never reviewed), the closest
+    match comes from the similarity index instead (source "index"), so the queue still flags possible duplicates."""
+    from idealoop_ai.overlap import get_index, index_match
+
+    get_index().refresh_soon(store)
+    out = {idea_id: queue_entry(review) for idea_id, review in (await store.settled_reviews()).items()}
+    for idea_id in get_index().entries:
+        q = out.setdefault(idea_id, {"state": "none"})
+        if "top_match" not in q:
+            m = index_match(idea_id)
+            if m:
+                q["top_match"] = m
+    return out
 
 
 # ---------------------------------------------------------------------------

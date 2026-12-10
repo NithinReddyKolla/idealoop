@@ -45,4 +45,29 @@ def test_queue_entry_has_recommendation_and_closest_match():
     q = queue_entry(_review(assess=("completed", assess), overlap=("completed", overlap),
                             priority=("completed", {"recommended_status": "approved"})))
     assert q["recommendation"] == "approved"
-    assert q["top_match"] == {"idea_id": "IDEA-003", "similarity": 0.8, "relation": "overlapping"}
+    assert q["top_match"] == {"idea_id": "IDEA-003", "similarity": 0.8, "relation": "overlapping", "source": "ai"}
+
+
+def test_top_match_prefers_the_stronger_relation():
+    """A closer "related" idea does not hide an "overlapping" one."""
+    assess = {c: {"score": s, "rationale": "x"} for c, s in SIX.items()}
+    overlap = {"matches": [{"idea_id": "IDEA-002", "similarity": 0.9, "relation": "related"},
+                           {"idea_id": "IDEA-003", "similarity": 0.7, "relation": "overlapping"}]}
+    q = queue_entry(_review(assess=("completed", assess), overlap=("completed", overlap)))
+    assert q["top_match"]["idea_id"] == "IDEA-003"
+
+
+def test_index_match_flags_vague_ideas_without_the_ai_judge():
+    """R3: when the Overlap step did not run, the similarity index alone flags a close idea."""
+    import math
+
+    from idealoop_ai import overlap
+
+    near = [0.95, math.sqrt(1 - 0.95 ** 2)]  # cosine 0.95 with [1, 0]
+    for code, vec in (("IDEA-A", [1.0, 0.0]), ("IDEA-B", near), ("IDEA-C", [0.0, 1.0])):
+        overlap.get_index().put(overlap.Entry(id=code, title=code, department="QA", status="submitted", text_hash=code,
+                                              text_vec=vec, problem_vec=vec, solution_vec=vec))
+    m = overlap.index_match("IDEA-A")
+    assert m["idea_id"] == "IDEA-B" and m["relation"] == "duplicate" and m["source"] == "index"
+    assert overlap.index_match("IDEA-C") is None  # nothing close enough
+    assert overlap.index_match("IDEA-X") is None  # not in the index

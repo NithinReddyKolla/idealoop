@@ -139,7 +139,8 @@ def scores(s: Session = Depends(get_session), user: User = Depends(reviewer)):
             "priorityBand": q.get("priority_band"),
             "average": q.get("average"),
             "recommendation": q.get("recommendation"),
-            "topMatch": {"ideaId": top["idea_id"], "similarity": top.get("similarity"), "relation": top.get("relation")} if top else None,
+            "topMatch": {"ideaId": top["idea_id"], "similarity": top.get("similarity"), "relation": top.get("relation"),
+                         "source": top.get("source", "ai")} if top else None,
         }
     return out
 

@@ -111,6 +111,8 @@ export interface Idea {
   decisionRationale: string;
   /** 1 + times the idea was adjusted and reshared with AI. */
   revision: number;
+  /** When the idea entered its current stage (Submitted + Under Review count as one: with the committee). */
+  stageSince?: string;
   implementation?: Implementation | null;
   /** Active tags, AI-suggested and person-made (removed ones are not included). */
   tags?: IdeaTag[];

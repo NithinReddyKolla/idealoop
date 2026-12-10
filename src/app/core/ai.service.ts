@@ -197,7 +197,8 @@ export interface IdeaScore {
   priorityBand?: ReviewScores['priority_band'] | null;
   average?: number | null;
   recommendation?: 'approved' | 'needs_revision' | 'parked' | null;
-  topMatch?: { ideaId: string; similarity: number | null; relation: string | null } | null;
+  /** source 'ai': the Overlap step's judged match; 'index': the similarity index alone (the Overlap step did not run). */
+  topMatch?: { ideaId: string; similarity: number | null; relation: string | null; source?: 'ai' | 'index' } | null;
 }
 
 /** The text a reviewer sees for an idea's score, e.g. "68 · P2", "Needs clarification". */

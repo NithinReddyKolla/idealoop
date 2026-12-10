@@ -82,6 +82,20 @@ def log(s: Session, idea: Idea, event_type: str, message: str, actor: User, *,
     ))
 
 
+WITH_COMMITTEE = ("Submitted", "Under Review")
+
+
+def stage_since(idea: Idea) -> datetime:
+    """When the idea entered its current stage. Submitted and Under Review count as one stage (with the committee),
+    so a reviewer starting the review does not reset the waiting clock (R3 queue, D5 journey bar)."""
+    stage = lambda st: "committee" if st in WITH_COMMITTEE else st  # noqa: E731
+    moves = sorted((e for e in idea.events if e.event_type == "StatusChanged"), key=lambda e: e.created_at, reverse=True)
+    for e in moves:
+        if stage(e.from_status) != stage(e.to_status):
+            return e.created_at
+    return idea.submitted_at
+
+
 def change_status(s: Session, idea: Idea, to: str, actor: User, message: str, data: dict[str, Any] | None = None) -> None:
     current = idea.status
     if to not in ALLOWED.get(current, set()):
@@ -272,6 +286,7 @@ def serialize(s: Session, ideas: list[Idea]) -> list[IdeaOut]:
             liked_by=[like.user.name for like in i.likes],
             decision_rationale=i.decision_rationale,
             revision=1 + sum(1 for e in i.events if e.event_type == "Edited"),
+            stage_since=fmt(stage_since(i)),
             implementation=ImplementationOut(
                 owner=impl.owner.name, status=impl.status, resources=impl.resources, duration=impl.duration, period=impl.period,
                 milestones=[MilestoneOut(id=m.id, name=m.name, due=m.due_date.isoformat(), done=m.is_done) for m in impl.milestones],
