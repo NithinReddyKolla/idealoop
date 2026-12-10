@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal, type OnInit, type WritableSignal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, output, signal, type OnInit, type WritableSignal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
@@ -13,7 +13,7 @@ import {
   type ProjectStatus,
   type RoleAllocation,
 } from '../../core/models';
-import { AvatarComponent, IconComponent, ModalComponent, PillComponent } from '../../ui/ui';
+import { AvatarComponent, IconComponent, ModalComponent } from '../../ui/ui';
 import { AiService, scoreValue } from '../../core/ai.service';
 
 const ROLE_DEFAULTS: Record<ProjectRole, RoleAllocation> = {
@@ -28,22 +28,38 @@ const ROLE_DEFAULTS: Record<ProjectRole, RoleAllocation> = {
 @Component({
   selector: 'app-create-project',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, ModalComponent, IconComponent, AvatarComponent, PillComponent],
+  imports: [FormsModule, ModalComponent, IconComponent, AvatarComponent],
   template: `
     <app-modal title="Create project" [drawer]="true" (closed)="closed.emit()">
       <form class="col gap-16" (ngSubmit)="create()">
         <div class="field">
-          <label>Linked ideas <span class="req">*</span></label>
-          <div class="check-list">
-            @for (i of eligible(); track i.id) {
-              <label>
-                <input type="checkbox" [checked]="ideaIds().includes(i.id)" (change)="toggle(ideaIds, i.id)" />
-                <span class="grow"><b>{{ i.id }}</b> · {{ i.title }}</span><span pill="status" [value]="i.status"></span>
-              </label>
-            } @empty {
-              <span class="small muted">No shared ideas yet.</span>
+          <label id="p-ideas-label">Approved ideas <span class="req">*</span></label>
+          <div class="multi" (click)="$event.stopPropagation()">
+            <button type="button" class="select multi-trigger" aria-haspopup="listbox" aria-labelledby="p-ideas-label"
+                    [attr.aria-expanded]="ideasOpen()" (click)="ideasOpen.set(!ideasOpen())">
+              <span class="grow truncate" [class.muted]="!ideaIds().length">{{ ideasSummary() }}</span>
+              <svg icon="chevron_down" class="sm"></svg>
+            </button>
+            @if (ideasOpen()) {
+              <div class="multi-panel check-list" role="listbox" aria-multiselectable="true">
+                @for (i of eligible(); track i.id) {
+                  <label>
+                    <input type="checkbox" [checked]="ideaIds().includes(i.id)" (change)="toggle(ideaIds, i.id)" />
+                    <span class="grow"><b>{{ i.id }}</b> · {{ i.title }}</span>
+                  </label>
+                } @empty {
+                  <span class="small muted">No approved ideas yet. An idea can become a project once the committee approves it.</span>
+                }
+              </div>
             }
           </div>
+          @if (ideaIds().length) {
+            <div class="row wrap gap-6 mt-8">
+              @for (id of ideaIds(); track id) {
+                <span class="tag">{{ id }} <button type="button" class="chip-x" [attr.aria-label]="'Remove ' + id" (click)="toggle(ideaIds, id)">×</button></span>
+              }
+            </div>
+          }
         </div>
         <div class="field">
           <label for="p-name">Project name <span class="req">*</span></label>
@@ -112,6 +128,7 @@ const ROLE_DEFAULTS: Record<ProjectRole, RoleAllocation> = {
       </div>
     </app-modal>
   `,
+  host: { '(document:click)': 'ideasOpen.set(false)' },
 })
 export class CreateProjectComponent implements OnInit {
   readonly closed = output<void>();
@@ -126,10 +143,17 @@ export class CreateProjectComponent implements OnInit {
   protected readonly statuses = PROJECT_STATUS_OPTIONS;
   protected readonly roleNames = PROJECT_ROLES;
 
-  /** Highest AI priority first (R2). */
+  /** Only ideas the committee approved can become a project; highest AI priority first (R2). */
   protected readonly eligible = computed(() => {
     const s = this.ai.scores();
-    return [...this.store.shared()].sort((a, b) => scoreValue(s[b.id]) - scoreValue(s[a.id]));
+    return this.store.shared().filter((i) => i.status === 'Approved').sort((a, b) => scoreValue(s[b.id]) - scoreValue(s[a.id]));
+  });
+  protected readonly ideasOpen = signal(false);
+  protected readonly ideasSummary = computed(() => {
+    const ids = this.ideaIds();
+    if (!ids.length) return 'Select approved ideas';
+    if (ids.length === 1) return `${ids[0]} · ${this.store.byId(ids[0])?.title ?? ''}`;
+    return `${ids.length} ideas selected`;
   });
 
   constructor() {

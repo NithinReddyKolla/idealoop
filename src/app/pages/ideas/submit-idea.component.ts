@@ -3,25 +3,24 @@ import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { debounceTime } from 'rxjs';
-import { AiService, agentOf, type SimilarHit, type TriageResult } from '../../core/ai.service';
-import { Api, errorMessage } from '../../core/api.service';
+import { AiService, type SimilarHit } from '../../core/ai.service';
+import { Api } from '../../core/api.service';
 import { IdeaStore } from '../../core/idea-store.service';
 import { ToastService } from '../../core/toast.service';
 import { DEPARTMENTS, wordCount, type IdeaDraft } from '../../core/models';
 import { ConfirmService, IconComponent } from '../../ui/ui';
-import { AiQuestionsComponent } from './ai-review';
 
 const AUTOSAVE_MS = 2500;
 
 /**
- * Submit page (D1, option B). Three fields, optional title, autosaved draft. "Check my idea" runs Triage on the
- * draft and opens the same AI conversation as the idea page; answers are saved on the draft and read by the first
- * full review. Live similar ideas offer "Add my input to IDEA-xxx instead". One Submit button (D2).
+ * Submit page (D1). Three fields, optional title, autosaved draft. Live similar ideas offer "Add my input to
+ * IDEA-xxx instead". One Submit button (D2): the author then lands on the idea page, where the AI review runs and
+ * its questions are talked through.
  */
 @Component({
   selector: 'app-submit-idea',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, RouterLink, IconComponent, AiQuestionsComponent],
+  imports: [FormsModule, RouterLink, IconComponent],
   template: `
     <div class="page-head">
       <div class="row" style="gap: 14px">
@@ -53,11 +52,8 @@ const AUTOSAVE_MS = 2500;
           </div>
           <div class="field">
             <label for="title">Title <span class="muted small">(optional: the AI suggests one)</span></label>
-            <input class="input" id="title" name="title" maxlength="120" [placeholder]="suggestedTitle() || 'e.g. Staging environment booking bot'"
+            <input class="input" id="title" name="title" maxlength="120" placeholder="e.g. Staging environment booking bot"
                    [ngModel]="title()" (ngModelChange)="title.set($event)" />
-            @if (suggestedTitle() && !title().trim()) {
-              <button type="button" class="btn xs mt-4" (click)="title.set(suggestedTitle())"><svg icon="sparkles" class="sm"></svg> Use "{{ suggestedTitle() }}"</button>
-            }
           </div>
           <div class="field">
             <label for="department">Department</label>
@@ -124,38 +120,6 @@ const AUTOSAVE_MS = 2500;
             <div class="small muted">Start describing the problem: similar ideas show up here as you type.</div>
           }
         </div>
-
-        <div class="card">
-          <div class="card-head"><h3 class="row gap-6"><svg icon="sparkles"></svg> Check my idea</h3></div>
-          @if (!checked()) {
-            <div class="small muted mb-8">The AI reads your draft, suggests tags, says what's missing and asks a few questions you can talk through before you submit.</div>
-            <button type="button" class="btn primary sm" [disabled]="busy() || checking() || !canCheck()" (click)="check()">
-              @if (checking()) { <span class="spinner" style="width: 10px; height: 10px"></span> } @else { <svg icon="sparkles" class="sm"></svg> }
-              Check my idea
-            </button>
-            @if (!canCheck()) { <div class="xs muted mt-4">Describe the problem or what you'd do first.</div> }
-          } @else {
-            @if (triage(); as t) {
-              <div class="row wrap gap-6 mb-8">
-                @for (tag of tagList(t); track tag) { <span class="tag">{{ tag }}</span> }
-              </div>
-              @if (t.missing.length) {
-                <div class="small"><b>Missing:</b> {{ t.missing.join(' · ') }}</div>
-              } @else {
-                <div class="small row gap-6"><svg icon="check_circle" class="sm" style="color: var(--good-ink)"></svg> Nothing important is missing.</div>
-              }
-            } @else {
-              <div class="small muted row gap-6"><span class="spinner"></span> The AI is reading your draft…</div>
-            }
-            <button type="button" class="btn xs mt-8" [disabled]="busy() || checking()" (click)="check()"><svg icon="refresh" class="sm"></svg> Check again</button>
-          }
-        </div>
-
-        @if (checked() && draftIdea(); as d) {
-          <div class="card">
-            <app-ai-questions [idea]="d" [canAnswer]="true" mode="draft" />
-          </div>
-        }
       </aside>
     </div>
   `,
@@ -178,8 +142,6 @@ export class SubmitIdeaComponent implements OnDestroy {
   protected readonly deptGuide = computed(() => this.ai.departmentGuides()[this.department()] ?? null);
   protected readonly busy = signal(false);
   protected readonly tried = signal(false);
-  protected readonly checking = signal(false);
-  protected readonly checked = signal(false);
   protected readonly provider = signal('the configured model');
 
   /** The autosaved draft (null until the first save). */
@@ -200,19 +162,12 @@ export class SubmitIdeaComponent implements OnDestroy {
   }));
   private readonly settled = toSignal(toObservable(this.draft).pipe(debounceTime(AUTOSAVE_MS)));
 
-  protected readonly draftIdea = computed(() => (this.draftId() ? this.store.byId(this.draftId()!) : undefined));
-  protected readonly triage = computed(() =>
-    this.draftId() ? agentOf<TriageResult>(this.ai.review(this.draftId()!)(), 'triage').result : null,
-  );
-  protected readonly suggestedTitle = computed(() => this.triage()?.suggested_title ?? '');
-  protected readonly canCheck = computed(() => !!(this.problem().trim() || this.solution().trim()));
   protected readonly checks = computed(() => {
     const text = `${this.problem()} ${this.solution()} ${this.impact()}`;
     return [
       { label: 'Problem statement: who has it and how often', ok: wordCount(this.problem()) >= 8 },
       { label: 'Proposed solution: specific enough to estimate', ok: wordCount(this.solution()) >= 8 },
       { label: 'Expected impact: a measurable result (hours, %, ₹)', ok: /\d/.test(text) && /(hour|%|₹|rs|lakh|day|week|month|minute|cost|save)/i.test(text) },
-      { label: 'Checked with the AI', ok: !!this.triage() },
     ];
   });
 
@@ -238,10 +193,6 @@ export class SubmitIdeaComponent implements OnDestroy {
   ngOnDestroy(): void {
     // After Submit the review keeps being watched, so the Library card can show "Reviewing…" until it lands.
     if (this.draftId() && !this.submitted) this.ai.stop(this.draftId()!);
-  }
-
-  protected tagList(t: TriageResult): string[] {
-    return Object.values(t.tags ?? {}).flat().map((s) => s.replace(/-/g, ' '));
   }
 
   private async loadProvider(): Promise<void> {
@@ -288,20 +239,6 @@ export class SubmitIdeaComponent implements OnDestroy {
     }
   }
 
-  protected async check(): Promise<void> {
-    this.checking.set(true);
-    try {
-      const id = await this.autosave(this.draft());
-      if (!id) return;
-      await this.ai.checkDraft(id);
-      this.checked.set(true);
-    } catch (e) {
-      this.toast.error(errorMessage(e));
-    } finally {
-      this.checking.set(false);
-    }
-  }
-
   protected async addInputTo(hit: SimilarHit): Promise<void> {
     const ok = await this.confirm.ask(
       `Add your input to ${hit.idea_id}?`,
@@ -331,9 +268,9 @@ export class SubmitIdeaComponent implements OnDestroy {
     this.busy.set(false);
     if (!ok || !id) return;
     this.submitted = true;
-    this.ai.expect(id); // the backend has started the full AI review; the Library card shows "Reviewing…"
-    this.toast.show(`Idea ${id} submitted: the AI review is running.`, { label: 'View', url: `/ideas/${id}` });
-    // D3: to the dashboard's My ideas list (the Idea Library is for reviewers), with the "What happens next" note.
-    void this.router.navigate(['/dashboard'], { queryParams: { new: id } });
+    this.ai.expect(id); // the backend has started the full AI review; the idea page polls it until it lands
+    this.toast.show(`Idea ${id} submitted. The AI is reviewing it: its questions appear on this page.`);
+    // The next step is the conversation with the AI, so the author lands on the idea's own page.
+    void this.router.navigate(['/ideas', id]);
   }
 }

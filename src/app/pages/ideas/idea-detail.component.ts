@@ -152,10 +152,12 @@ import { CommentsComponent, EDITABLE, EditIdeaComponent, IdeaTagsComponent, Time
         </div>
 
         <div class="col gap-16">
-          <div class="card">
-            <div class="card-head"><h3 class="row gap-6"><svg icon="clock"></svg> Activity</h3></div>
-            <div class="activity-scroll"><app-timeline [activity]="i.activity" /></div>
-          </div>
+          @if (!reviewer()) {
+            <div class="card">
+              <div class="card-head"><h3 class="row gap-6"><svg icon="clock"></svg> Activity</h3></div>
+              <div class="activity-scroll"><app-timeline [activity]="i.activity" /></div>
+            </div>
+          }
           @if (canSeeAi()) {
             <div class="card">
               <app-ai-evaluation [ideaId]="i.id" [canRerun]="reviewer() && canEdit()" />
@@ -254,6 +256,11 @@ export class IdeaDetailComponent {
     if (i.status === 'Needs Revision') {
       return { tone: 'warn', icon: 'refresh', title: 'The committee asked for changes', text: i.decisionRationale || '',
                action: { label: 'Revise', run: () => this.editing.set(true) } };
+    }
+    if (i.status === 'Submitted' && this.aiState() === 'running') {
+      return { tone: 'info', icon: 'sparkles', title: 'The AI is reviewing your idea',
+               text: 'This takes about 20 seconds. Its questions then appear in "Talk it through with the AI" below, so you can answer them here.',
+               action: { label: 'Go to the chat', run: scroll('ai-questions') } };
     }
     if ((i.status === 'Submitted' || i.status === 'Under Review') && this.aiState() === 'needs_answers') {
       return { tone: 'warn', icon: 'message', title: `Answer ${n} question${n === 1 ? '' : 's'} from the AI`,

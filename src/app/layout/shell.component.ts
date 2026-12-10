@@ -26,7 +26,7 @@ const NAV: NavItem[] = [
   { path: '/reports', label: 'Reports', icon: 'chart', reviewer: true },
 ];
 
-/** Signed-in layout: navy sidebar, top bar (notifications, profile), page outlet and the AI assistant. */
+/** Signed-in layout: navy sidebar (profile at the bottom), top bar (notifications only), page outlet and the AI assistant. */
 @Component({
   selector: 'app-shell',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -35,7 +35,6 @@ const NAV: NavItem[] = [
     <div class="shell">
       <aside class="sidebar" [class.open]="menuOpen()">
         <a class="brand" routerLink="/dashboard" style="color: inherit; text-decoration: none"><span class="brand-mark"><svg icon="bulb"></svg></span>IdeaSphere</a>
-        <a class="btn primary block mb-16" routerLink="/ideas/new" (click)="menuOpen.set(false)"><svg icon="plus"></svg> Submit Idea</a>
         @if (auth.canReview()) {
           <div class="mode-switch" role="radiogroup" aria-label="Work mode">
             <button type="button" role="radio" [class.active]="auth.mode() === 'review'" [attr.aria-checked]="auth.mode() === 'review'" (click)="switchMode('review')"><svg icon="clipboard" class="sm"></svg> Reviewing</button>
@@ -98,9 +97,6 @@ const NAV: NavItem[] = [
                 </div>
               }
             </div>
-            <div class="row" style="gap: 8px">
-              <span [avatar]="name()"></span><span class="bold small truncate" style="max-width: 140px">{{ firstName() }}</span>
-            </div>
           </div>
         </header>
         <main class="content">
@@ -130,7 +126,6 @@ export class ShellComponent {
 
   protected readonly nav = computed(() => NAV.filter((n) => !n.reviewer || this.auth.isReviewer()));
   protected readonly name = computed(() => this.auth.user()?.name ?? '');
-  protected readonly firstName = computed(() => this.name().split(' ')[0]);
   protected readonly roleLabel = computed(() => {
     const role = ({ Reviewer: 'Reviewer', Submitter: 'Employee' })[this.auth.user()?.role ?? 'Submitter'];
     return this.auth.actingAsSubmitter() ? `${role} · My ideas` : role;

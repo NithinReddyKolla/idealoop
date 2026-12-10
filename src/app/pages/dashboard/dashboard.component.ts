@@ -57,11 +57,14 @@ function activityLook(t: string): [string, string] {
         <h1>Welcome back, {{ firstName() }} 👋</h1>
         <div class="sub">{{ reviewer() ? "Here's what's happening across the innovation portfolio." : 'Track your ideas, their reviews and the projects they power.' }}</div>
       </div>
-      <select class="select" style="width: 170px" aria-label="Date range" [value]="range()" (change)="setRange($any($event.target).value)">
-        @for (r of ranges; track r[0]) {
-          <option [value]="r[0]" [selected]="r[0] === range()">{{ r[1] }}</option>
-        }
-      </select>
+      <div class="row" style="gap: 8px">
+        <a class="btn primary" routerLink="/ideas/new"><svg icon="plus"></svg> Submit Idea</a>
+        <select class="select" style="width: 170px" aria-label="Date range" [value]="range()" (change)="setRange($any($event.target).value)">
+          @for (r of ranges; track r[0]) {
+            <option [value]="r[0]" [selected]="r[0] === range()">{{ r[1] }}</option>
+          }
+        </select>
+      </div>
     </div>
 
     @if (reviewer()) {
