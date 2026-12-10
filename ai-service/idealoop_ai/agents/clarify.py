@@ -16,6 +16,7 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from idealoop_ai import departments
 from idealoop_ai.agents.llm import format_idea, run_structured
 from idealoop_ai.llm.runner import current_usage
 from idealoop_ai.models import Idea, Review, utcnow
@@ -43,6 +44,7 @@ Read <current_question_data> and <new_message_data> first; the conversation is o
   cost?", "can you suggest how to work it out?"), even about something no listed question asks. Asking HOW to
   find or estimate something is a doubt. reply = the actual answer in up to 3 sentences,
   using their own idea, including how to find or estimate the figure; label any example figure as an example.
+  When it helps, explain in terms of <department_focus_data> (what ideas in their department usually aim at).
 - wants_suggestion: it asks you to write the answer for them ("what should I put?", "suggest an answer"). reply = one suggestion, labelled as a suggestion and
   built only from what their idea says; follow_up = ask them to confirm or correct it.
 - confirms_suggestion: it accepts the suggestion you just made. answer = that suggestion.
@@ -195,7 +197,9 @@ async def send(store: Store, idea: Idea, message: str, review: Optional[Review] 
         convo = "\n".join(f"{'AI' if m['role'] == 'ai' else 'Employee'}: {m['text']}"
                           for m in messages[-MAX_TURNS_IN_PROMPT - 1:-1])
         cur = f"id={current['id']}: {current['text']}" if current else "(none: every question is answered or skipped)"
-        prompt = (f"{format_idea(idea)}\n\nQuestions:\n{wrap_data('questions', qblock)}\n\n"
+        focus = departments.focus_line(idea.department) or "(no department guide)"
+        prompt = (f"{format_idea(idea)}\n\nDepartment focus:\n{wrap_data('department_focus', focus)}\n\n"
+                  f"Questions:\n{wrap_data('questions', qblock)}\n\n"
                   f"Conversation so far:\n{wrap_data('conversation', convo or '(just started)')}\n\n"
                   f"Current question:\n{wrap_data('current_question', cur)}\n\n"
                   f"The employee's new message:\n{wrap_data('new_message', message)}")

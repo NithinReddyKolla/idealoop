@@ -1,0 +1,116 @@
+# Department question banks: what each department's ideas usually aim at, an example idea, and the questions
+# worth asking. Researched by the team (2026-12-10); the wording is theirs. Edit here, no code change needed.
+#
+# How the AI uses it:
+# - Triage gets the idea's department menu (plus the general questions) and picks at most 3 that fill the gaps
+#   it found, adapted to the idea. Yes/no questions are asked openly. Nothing already answered is asked again.
+# - The Clarify conversation gets the focus line, to explain questions in the department's terms.
+# - The Submit page shows the focus and the example idea under the department field.
+#
+# Keys are the app's department codes (QA, Dev, DevOps, DBA, PMO, Admin, Finance, Product, Security, HR).
+# Departments without a bank (DBA, PMO, Security) use the general questions only.
+# area: one of scope, metrics, cost, risk, stakeholders, clarity (Triage's question areas).
+
+departments:
+  QA:
+    name: Quality Assurance
+    focus: quality, efficiency and defect prevention
+    example: Automate repetitive regression test cases.
+    questions:
+      - {area: scope, text: "Which testing activity or process are you trying to improve?"}
+      - {area: clarity, text: "What problem are you currently facing in the existing testing process?"}
+      - {area: metrics, text: "How much manual effort or time does this activity currently require?"}
+      - {area: metrics, text: "How will your idea reduce testing time or improve test coverage?"}
+      - {area: scope, text: "Can this solution be integrated with the existing testing tools?"}
+      - {area: scope, text: "Can this approach be reused across multiple projects?"}
+      - {area: metrics, text: "How will you measure the improvement in product quality?"}
+
+  Dev:
+    name: Development
+    focus: technical feasibility and development efficiency
+    example: Develop a reusable common API framework.
+    questions:
+      - {area: clarity, text: "What development problem does this idea solve?"}
+      - {area: scope, text: "Which application, module or development process will be affected?"}
+      - {area: risk, text: "Can this solution be implemented using the existing technology stack?"}
+      - {area: metrics, text: "Will it reduce code duplication or development time?"}
+      - {area: risk, text: "How will it affect existing applications?"}
+      - {area: scope, text: "Can the solution support future enhancements and increased usage?"}
+      - {area: risk, text: "What technical challenges might occur during implementation?"}
+
+  DevOps:
+    name: DevOps
+    focus: automation, deployment and infrastructure
+    example: Automate deployment pipelines.
+    questions:
+      - {area: scope, text: "Which DevOps activity do you want to automate?"}
+      - {area: clarity, text: "What challenges exist in the current deployment process?"}
+      - {area: metrics, text: "How frequently does this activity occur?"}
+      - {area: metrics, text: "How much time can automation save?"}
+      - {area: scope, text: "Will it integrate with existing CI/CD tools?"}
+      - {area: metrics, text: "How will it improve deployment reliability?"}
+      - {area: risk, text: "What security or infrastructure risks should be considered?"}
+
+  HR:
+    name: HR
+    focus: employee experience and HR efficiency
+    example: AI-based employee onboarding system.
+    questions:
+      - {area: scope, text: "Which HR process are you trying to improve?"}
+      - {area: clarity, text: "What difficulties do employees or HR teams currently face?"}
+      - {area: stakeholders, text: "How many employees could benefit from this solution?"}
+      - {area: metrics, text: "How will it reduce manual HR activities?"}
+      - {area: scope, text: "Can it be integrated with the existing HR system?"}
+      - {area: stakeholders, text: "Will it improve employee experience?"}
+      - {area: metrics, text: "How will HR measure the success of this implementation?"}
+
+  Finance:
+    name: Finance
+    focus: cost reduction and financial accuracy
+    example: Automate invoice verification.
+    questions:
+      - {area: scope, text: "What financial activity or process does this idea address?"}
+      - {area: clarity, text: "What are the limitations of the current process?"}
+      - {area: metrics, text: "How much manual effort is currently involved?"}
+      - {area: metrics, text: "How will the idea reduce operational costs?"}
+      - {area: risk, text: "How will it prevent calculation errors or financial discrepancies?"}
+      - {area: cost, text: "What implementation cost is expected?"}
+      - {area: metrics, text: "How will the financial benefits be measured?"}
+
+  Admin:
+    name: Admin
+    focus: resource management and operational efficiency
+    example: Digital asset tracking system.
+    questions:
+      - {area: scope, text: "Which administrative process needs improvement?"}
+      - {area: clarity, text: "What problems occur in the existing process?"}
+      - {area: metrics, text: "How frequently does this problem occur?"}
+      - {area: metrics, text: "How will the idea reduce manual work?"}
+      - {area: stakeholders, text: "Which teams or employees will benefit?"}
+      - {area: scope, text: "Can the solution be used across multiple office locations?"}
+      - {area: cost, text: "What resources are required for implementation?"}
+
+  Product:
+    name: Product (UI/UX)
+    focus: user experience and usability
+    example: Improve application navigation.
+    questions:
+      - {area: clarity, text: "Which user experience problem are you trying to solve?"}
+      - {area: stakeholders, text: "Who are the target users?"}
+      - {area: clarity, text: "What difficulties do users currently experience?"}
+      - {area: scope, text: "How will your proposed design improve usability?"}
+      - {area: risk, text: "Is the design consistent with the existing application?"}
+      - {area: metrics, text: "How will you validate the improvement?"}
+      - {area: scope, text: "Can the design be reused across different modules or applications?"}
+
+# Any department. Also the menu for departments without a bank.
+general:
+  - id: business_need
+    area: clarity
+    text: "What problem does your idea solve, and why is it important for the organization to address it?"
+  - id: business_value
+    area: metrics
+    text: "What measurable benefits will the organization gain by implementing your idea?"
+  - id: justification
+    area: scope
+    text: "Why should the organization prioritize and invest in your idea instead of continuing with the existing process?"

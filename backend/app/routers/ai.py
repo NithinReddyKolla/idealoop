@@ -145,6 +145,12 @@ def scores(s: Session = Depends(get_session), user: User = Depends(reviewer)):
     return out
 
 
+@router.get("/departments")
+def department_guides(_: User = Depends(current_user)):
+    """What each department's ideas usually aim at, with an example idea (the Submit page hint)."""
+    return ai.call("GET", "/departments")
+
+
 @router.get("/my-scores")
 def my_scores(s: Session = Depends(get_session), user: User = Depends(current_user)):
     """The caller's own ideas: the AI review state and the plain average of the criterion scores, as on the idea

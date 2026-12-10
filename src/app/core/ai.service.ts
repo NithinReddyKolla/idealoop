@@ -337,6 +337,20 @@ export class AiService {
     }
   }
 
+  /** What each department's ideas usually aim at, with an example (conf/department_questions.yaml); loaded once. */
+  readonly departmentGuides = signal<Record<string, { name: string; focus: string; example: string }>>({});
+  private guidesLoaded = false;
+
+  async loadDepartmentGuides(): Promise<void> {
+    if (this.guidesLoaded) return;
+    this.guidesLoaded = true;
+    try {
+      this.departmentGuides.set(await firstValueFrom(this.http.get<Record<string, { name: string; focus: string; example: string }>>(`${this.base}/departments`)));
+    } catch {
+      this.guidesLoaded = false; // no hint this time; try again on the next visit
+    }
+  }
+
   /** The signed-in user's own ideas: AI review state and plain average (no priority). For the dashboard's My ideas. */
   readonly myScores = signal<Record<string, { state: IdeaScore['state']; average: number | null }>>({});
 

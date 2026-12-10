@@ -365,6 +365,52 @@ from what the latest review read (`answers_seen`); it starts exactly one review.
 
 ---
 
+## 8b. Department question banks
+
+The team researched what ideas in each department aim at and which questions are worth asking (2026-12-10).
+They live in `ai-service/idealoop_ai/conf/department_questions.yaml` (edit there, no code change):
+
+| Department | Focus | Example idea |
+|---|---|---|
+| QA | quality, efficiency and defect prevention | Automate repetitive regression test cases |
+| Dev | technical feasibility and development efficiency | A reusable common API framework |
+| DevOps | automation, deployment and infrastructure | Automate deployment pipelines |
+| HR | employee experience and HR efficiency | AI-based employee onboarding |
+| Finance | cost reduction and financial accuracy | Automate invoice verification |
+| Admin | resource management and operational efficiency | Digital asset tracking |
+| Product (the team's "UI/UX") | user experience and usability | Improve application navigation |
+
+Each has 7 questions, each tagged with a Triage area. Three general questions apply to every department and are
+the whole menu for DBA, PMO and Security until they get their own: **business need** (what problem, why it
+matters), **business value** (measurable benefits) and **justification** (why invest instead of the current way).
+
+| Where | How it is used |
+|---|---|
+| Triage | Gets the idea's department menu plus the general questions (`<question_menu>`, ~150 tokens). Picks the questions that fill the gaps it found, rewrites each for the idea, asks them openly, skips what the idea already says. Still at most 3. A very vague idea with no question gets the general "business need" question. |
+| Clarify | Gets the department's focus line, to explain a question in the department's terms. |
+| Submit page | Under the department field: "QA ideas usually aim at quality, efficiency and defect prevention. For example: *Automate repetitive regression test cases*" (`GET /api/ai/departments`). |
+
+Assess's scoring is unchanged: the banks improve the input (better questions, better answers), and scores rise
+through those answers the usual way.
+
+**Results** (`scripts/compare_questions.py`, the 8 sample ideas plus one HR, Finance and Product idea; "before" =
+no menu, "after" = the menu and the open-question rule):
+
+| Model | Variant | Questions | Taken from the menu (≥ 0.80 similar) | Yes/no questions | Triage checks | Model time, 11 ideas |
+|---|---|---|---|---|---|---|
+| gpt-5-mini (cloud) | before: no menu | 24 | 0 | 7 | 7/7 | 56 s |
+| gpt-5-mini (cloud) | after | 27 | 4 | 0 | 7/7 | 49 s |
+| qwen3:4b (local) | before: no menu, open-question rule on | 11 | 0 | 0 | 7/7 | 277 s |
+| qwen3:4b (local) | after | 12 | 2 | 0 | 7/7 | 312 s (+3 s a call) |
+
+What changed is *what* gets asked. With the menu, questions follow the department's lens: Admin asks which teams
+benefit and what it costs (before: "the exact location within the pantry"), HR asks which HR system and how many new
+hires, Product asks which users are affected and what confuses them, Finance asks invoice volumes and staff-hours.
+Few questions are copied word for word (the similarity column): the model rewrites them for each idea, as
+instructed. A first version without the open-question rule copied menu questions verbatim, yes/no ones included,
+and asked what ideas already said ("Which HR process…?" for an onboarding idea); the rule in the question field's
+description and the yes/no filter in code fixed both. Per-idea questions: `output/questions_compare_*.json`.
+
 ## 9. Assistants and their tools ("skills")
 
 There are no Claude Skills or MCP servers. Each assistant is an Agno `Agent` whose **tools** are Python functions
@@ -671,27 +717,33 @@ Ideas are tagged from this fixed list (tag slug, then label):
 {the 48 tags from backend/app/data/tags.yaml, by facet}
 ```
 
-### A.2 Triage (`agents/triage.py`, v4)
+### A.2 Triage (`agents/triage.py`, v7)
 
 ```
 You are the Triage agent. Read the employee's idea and fill in every field.
 
 - suggested_title: at most 8 words, naming the outcome.
-- problem, solution: one or two plain sentences each, in your own words. Use "" if the idea does not say.
-- beneficiaries: who benefits. success_metric: the measurable result if stated, else "". cost_hints: any
-  effort or cost the idea mentions, else "".
-- Tags: choose ONLY from the allowed values. type: exactly 1. priority: 1-2. topic: 1-3. tech: 0-3, only
-  technologies that are named or clearly implied. beneficiary: 1-2.
+- problem, solution: one short sentence each, in your own words. Use "" if the idea does not say.
+- success_metric: the measurable result if stated, else "".
+- Tags: choose ONLY from the allowed values. type: exactly 1. priority: exactly 1. topic: 1-2.
 - new_tag_label: only if an important topic is missing from the topic list, a short label for it; otherwise "".
 - Be strict with these three yes/no checks; answer false when in doubt:
-  has_clear_problem: the idea says who has what problem today (not just "it would be better").
-  has_concrete_solution: the idea says what would be built or changed, specifically enough to estimate.
+  has_clear_problem: the idea says who has what problem or inconvenience today (not just "it would be better").
+  has_concrete_solution: the idea says what would be built, bought or changed, specifically enough to estimate.
   has_measurable_outcome: the idea states a measurable result (hours, %, money, counts), not a feeling.
-- missing: short phrases naming what is missing (empty if nothing).
-- questions: at most 3 short questions that would fill the most important gaps, most important first,
-  each with its area. No questions if all three checks are true.
+- missing: at most 3 short phrases naming what is missing (empty if nothing).
+- questions: at most 3 short questions (under 20 words each) that would fill the most important gaps, most
+  important first, each with its area. No questions if all three checks are true.
+  Start from <question_menu>: pick the menu questions that fill the gaps and REWRITE each for this idea (name
+  their process, tool or team). Every question is open (What / Which / How / Who): turn a yes/no menu question
+  into an open one ("Which CI/CD tools would it need to work with?", not "Will it integrate with CI/CD tools?").
+  Skip a menu question the idea already answers: if it names its process, users or tool, do not ask which
+  process, users or tool. Write your own question only when no menu question fits the gap.
 ```
-User message: the idea in `<idea_data>` (plus earlier answers).
+User message: the idea in `<idea_data>` (plus earlier answers), then `<question_menu>`: the idea's department
+questions and the three general questions from `conf/department_questions.yaml` (§8b). The question field's own
+description repeats the rule that matters most: an open question, never yes/no, never about what the idea says.
+Code then drops yes/no questions as a safety net (unless that would leave none).
 
 ### A.3 Assess (`agents/assess.py`, v2)
 
@@ -766,12 +818,13 @@ Write a rationale that ties the scores and findings together, the concrete next 
 User message: the idea, `<priority score band>` with the weighted breakdown, and the overlap, evaluation,
 feasibility, cost and improvement results as JSON.
 
-### A.6b Clarify (`agents/clarify.py`, v8)
+### A.6b Clarify (`agents/clarify.py`, v9)
 
 The conversation agent. Its instructions classify the employee's message into one of ten types (table in §8),
 then fill `target_question_id`, `answer`, `reply` (≤ 60 words, never a listed question) and `follow_up` (only
 for vague answers and suggestions). User message: the idea, the questions with saved answers and which is
-CURRENT, the conversation so far, then the current question and the new message, each in `<…_data>` tags.
+CURRENT, the department's focus line (§8b), the conversation so far, then the current question and the new
+message, each in `<…_data>` tags. Doubts may be explained in terms of the department's focus.
 See the source for the full text; it is the truth.
 
 ### A.7 Reviewer drafts (`agents/extra_agents.py`)

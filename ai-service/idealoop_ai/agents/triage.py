@@ -5,17 +5,19 @@ fixed list, so the model cannot invent them), short instructions. Caps are enfor
 """
 
 import hashlib
+import re
 from functools import lru_cache
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, create_model
 
-from idealoop_ai import taxonomy
+from idealoop_ai import departments, taxonomy
 from idealoop_ai.agents.llm import format_idea, run_structured
 from idealoop_ai.embeddings import cosine, embed
 from idealoop_ai.models import IdeaInput
 
 QuestionArea = Literal["scope", "metrics", "cost", "risk", "stakeholders", "clarity"]
+YES_NO = re.compile(r"^(can|could|will|would|is|are|does|do|did|should|has|have)\b", re.I)
 
 INSTRUCTIONS = """
 You are the Triage agent. Read the employee's idea and fill in every field.
@@ -32,11 +34,17 @@ You are the Triage agent. Read the employee's idea and fill in every field.
 - missing: at most 3 short phrases naming what is missing (empty if nothing).
 - questions: at most 3 short questions (under 20 words each) that would fill the most important gaps, most
   important first, each with its area. No questions if all three checks are true.
+  Start from <question_menu>: pick the menu questions that fill the gaps and REWRITE each for this idea (name
+  their process, tool or team). Every question is open (What / Which / How / Who): turn a yes/no menu question
+  into an open one ("Which CI/CD tools would it need to work with?", not "Will it integrate with CI/CD tools?").
+  Skip a menu question the idea already answers: if it names its process, users or tool, do not ask which
+  process, users or tool. Write your own question only when no menu question fits the gap.
 """
 
 
 class TriageQuestionOut(BaseModel):
-    text: str = Field(description="One short question for the author.")
+    text: str = Field(description="One open question for the author (What / Which / How / Who / Why), under 20 words, "
+                      "about something the idea does not already say. Never a yes/no question (Can / Will / Is / Does).")
     area: QuestionArea
 
 
@@ -149,7 +157,9 @@ async def _match_or_propose(label: str) -> tuple[Optional[str], Optional[Propose
 
 
 async def run_triage(idea: IdeaInput) -> TriageResult:
-    out = await run_structured("triage", INSTRUCTIONS, format_idea(idea), triage_schema())
+    # The department's question menu (conf/department_questions.yaml): picking beats inventing, most of all for small models.
+    menu = f"<question_menu>\n{departments.question_menu(idea.department)}\n</question_menu>"
+    out = await run_structured("triage", INSTRUCTIONS, f"{format_idea(idea)}\n\n{menu}", triage_schema())
     caps = {f: taxonomy.LIMITS[f][1] for f in taxonomy.FACETS}
     tags = {
         "type": [out.type_tag],
@@ -166,13 +176,16 @@ async def run_triage(idea: IdeaInput) -> TriageResult:
         if q.text.strip() and qid not in seen:
             seen.add(qid)
             questions.append(TriageQuestion(id=qid, text=q.text.strip(), area=q.area))
+    # A yes/no answer tells reviewers nothing: drop yes/no questions, unless that would leave none.
+    open_ones = [q for q in questions if not YES_NO.match(q.text)]
+    questions = open_ones or questions
     answers = " ".join(a.answer for a in getattr(idea, "answers", []))  # answers count as part of the idea (C8)
     words = len(f"{idea.description} {idea.expected_impact} {answers}".split())
     completeness = completeness_of(out.has_clear_problem, out.has_concrete_solution, out.has_measurable_outcome, words)
     if completeness == "high":
         questions = []
     elif completeness == "low" and not questions:  # never leave the author stuck without a question
-        text = "What problem do people have today, what exactly would you build or change, and how would you measure success?"
+        text = departments.general_question("business_need") or "What problem does your idea solve, and why does it matter?"
         questions = [TriageQuestion(id=question_id(text), text=text, area="clarity")]
 
     return TriageResult(

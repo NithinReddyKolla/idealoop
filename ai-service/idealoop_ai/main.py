@@ -326,6 +326,14 @@ async def latest_review(
     return {**review.model_dump(mode="json"), "scores": review_scores(review)}
 
 
+@app.get("/departments", tags=["ai"], dependencies=[api])
+async def department_guides():
+    """Each department's focus and example idea (conf/department_questions.yaml), for the Submit page hint."""
+    from idealoop_ai import departments
+
+    return departments.public()
+
+
 @app.get("/scores", tags=["reviews"], dependencies=[api])
 async def scores(store: Store = Depends(store_dep)):
     """R2, reviewers only (the backend checks): every idea's priority score, band, AI recommendation and
