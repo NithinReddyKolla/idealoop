@@ -4,7 +4,7 @@ import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { API_BASE } from './api.service';
 
-export type UserRole = 'Submitter' | 'Reviewer' | 'Admin';
+export type UserRole = 'Submitter' | 'Reviewer';
 export interface SessionUser {
   name: string;
   role: UserRole;
@@ -19,7 +19,8 @@ const KEY = 'ideasphere-session';
 function readSession(): Session | null {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Session | null;
-    return s?.token && s.user?.name ? s : null;
+    // A session saved for a role that no longer exists (the old Admin) is dropped, so the user signs in again.
+    return s?.token && s.user?.name && (s.user.role === 'Submitter' || s.user.role === 'Reviewer') ? s : null;
   } catch {
     return null;
   }
@@ -34,30 +35,13 @@ export class AuthService {
 
   readonly user = computed(() => this.session()?.user ?? null);
   readonly token = computed(() => this.session()?.token ?? '');
-  /** Reviewers and the admin: they review, see every idea and manage projects (the admin also manages accounts). */
-  readonly isReviewer = computed(() => this.user()?.role === 'Reviewer' || this.user()?.role === 'Admin');
+  /** Reviewers: they review, see every idea and manage projects. */
+  readonly isReviewer = computed(() => this.user()?.role === 'Reviewer');
   readonly isSubmitter = computed(() => this.user()?.role === 'Submitter');
-  readonly isAdmin = computed(() => this.user()?.role === 'Admin');
 
-  /** Logs in. With `allowed`, an account of another type is refused (the login page has one tab per type). */
-  async login(name: string, password: string, allowed?: UserRole[], refusal = 'This account cannot sign in here.'): Promise<void> {
-    const s = await firstValueFrom(this.http.post<Session>(`${API_BASE}/auth/login`, { name, password }));
-    if (allowed && !allowed.includes(s.user.role)) throw new Error(refusal);
-    this.save(s);
-  }
-
-  /** Whether the login page offers the Quick Demo buttons (set on the server with DEMO_LOGINS). */
-  async demoAvailable(): Promise<boolean> {
-    try {
-      return (await firstValueFrom(this.http.get<{ enabled: boolean }>(`${API_BASE}/auth/demo`))).enabled;
-    } catch {
-      return false;
-    }
-  }
-
-  /** Quick Demo: signs in to the demo Reviewer or Submitter account without a password. */
-  async demoLogin(role: 'Reviewer' | 'Submitter'): Promise<void> {
-    this.save(await firstValueFrom(this.http.post<Session>(`${API_BASE}/auth/demo`, { role })));
+  /** Signs in any account type; the role in the reply decides which sections the app shows. */
+  async login(name: string, password: string): Promise<void> {
+    this.save(await firstValueFrom(this.http.post<Session>(`${API_BASE}/auth/login`, { name, password })));
   }
 
   logout(): void {

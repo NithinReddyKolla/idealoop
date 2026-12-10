@@ -9,7 +9,7 @@ import { QUESTIONS, nextQuestion, scorecard, score10, similarIdeas, suggestionsF
 export interface AssistantContext {
   ideas: Idea[];
   projects: Project[];
-  /** Reviewers and the admin get portfolio answers; submitters answers about their own ideas. */
+  /** Reviewers get portfolio answers; submitters answers about their own ideas. */
   isReviewer: boolean;
   userName: string;
   /** The idea on screen, if any. */

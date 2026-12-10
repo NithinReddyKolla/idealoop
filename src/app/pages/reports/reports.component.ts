@@ -1,13 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { Api } from '../../core/api.service';
 import { IdeaStore } from '../../core/idea-store.service';
-import { ToastService } from '../../core/toast.service';
-import { monthLabel, today } from '../../core/date';
+import { monthLabel } from '../../core/date';
 import { C, HEALTH_COLOR, money } from '../../core/format';
-import { descriptionOf, type DateRange, type Reports } from '../../core/models';
+import type { DateRange, Reports } from '../../core/models';
 import { AvatarComponent, EmptyComponent, IconComponent, LoadingComponent } from '../../ui/ui';
 import { DonutComponent, HBarsComponent, LegendComponent, LineComponent, PairedRowsComponent, type ChartDatum } from '../../ui/charts';
-import { ideaScore } from '../ideas/idea-parts';
 
 const RANGES: Array<[DateRange, string]> = [
   ['3m', 'Last 3 months'],
@@ -32,7 +30,6 @@ let lastRange: DateRange = '6m';
             <option [value]="r[0]" [selected]="r[0] === range()">{{ r[1] }}</option>
           }
         </select>
-        <button type="button" class="btn" (click)="exportCsv()"><svg icon="download"></svg> Export CSV</button>
       </div>
     </div>
 
@@ -138,7 +135,6 @@ let lastRange: DateRange = '6m';
 export class ReportsComponent {
   private readonly api = inject(Api);
   private readonly store = inject(IdeaStore);
-  private readonly toast = inject(ToastService);
 
   protected readonly ranges = RANGES;
   protected readonly range = signal<DateRange>(lastRange);
@@ -186,23 +182,5 @@ export class ReportsComponent {
     const r = await this.store.call(this.api.reports(this.range()));
     if (r) this.r.set(r);
     else if (!this.r()) this.error.set('The reports could not be loaded.');
-  }
-
-  /** Every shared idea as a CSV file. */
-  protected exportCsv(): void {
-    const ideas = this.store.shared();
-    const head = ['id', 'title', 'department', 'author', 'status', 'score', 'likes', 'comments', 'submitted', 'description'];
-    // Quote every cell; a leading = + - @ is prefixed with ' so spreadsheets do not run it as a formula.
-    const cell = (v: unknown) => `"${String(v ?? '').replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`;
-    const rows = ideas.map((i) =>
-      [i.id, i.title, i.department, i.submittedBy, i.status, ideaScore(i), i.likedBy.length, i.comments.length, i.submittedAt, descriptionOf(i)].map(cell).join(','),
-    );
-    const blob = new Blob([[head.join(','), ...rows].join('\n')], { type: 'text/csv' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `ideasphere-ideas-${today()}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-    this.toast.show(`Exported ${ideas.length} ideas`);
   }
 }

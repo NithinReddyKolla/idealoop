@@ -254,7 +254,7 @@ h1, h2, h3, h4 { margin: 0; letter-spacing: -0.01em; }
 .check-list label:hover { background: var(--bg); }
 
 /* tabs */
-.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 16px; overflow-x: auto; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 16px; overflow-x: auto; overflow-y: hidden; }
 .tabs button { background: none; border: 0; padding: 10px 14px; font-weight: 600; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
 .tabs button:hover { color: var(--text); }
 .tabs button.active { color: var(--primary); border-bottom-color: var(--primary); }
@@ -473,3 +473,8 @@ button.card { font: inherit; text-align: left; }
 .notif-row .unread-dot { width: 8px; height: 8px; border-radius: 9px; background: var(--primary); flex-shrink: 0; }
 .ktask.dragging { opacity: .5; }
 .modal footer > [footer] { display: contents; }
+
+/* Review workspace: decision buttons in an even grid */
+.decision-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.decision-grid .btn { width: 100%; }
+.decision-grid .span-2 { grid-column: 1 / -1; }

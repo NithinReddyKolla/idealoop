@@ -30,14 +30,13 @@ npm start
 ## Endpoints
 
 All under `/api`. Every idea write returns the ideas it changed (same shape as `GET /ideas`).
-Who may call each one: **all** = any signed-in user, **rev** = reviewers and the admin, **admin** = the admin,
+Who may call each one: **all** = any signed-in user, **rev** = reviewers,
 **team** = the project owner, its team members and reviewers.
 
 | Method | Path | Who | UI action |
 |---|---|---|---|
 | GET | `/health` | anyone | database check |
 | POST | `/auth/login` | anyone | Sign in (name + password) |
-| GET / POST | `/auth/demo` | anyone | Demo employee / Demo reviewer buttons (only when `DEMO_LOGINS=true`) |
 | GET | `/ideas`, `/ideas/{id}` | all | Idea Library, idea page (drafts only for their author) |
 | POST | `/ideas` | all | Submit & get AI review / Save draft |
 | PUT | `/ideas/{id}` | owner, rev | Adjust & reshare |
@@ -49,7 +48,7 @@ Who may call each one: **all** = any signed-in user, **rev** = reviewers and the
 | POST | `/ideas/{id}/start-review` | owner, rev | Submit for final review / Start review |
 | POST | `/ideas/{id}/decision` | rev | Approve, Request changes, Reject, Park |
 | PUT | `/ideas/{id}/delivery`, `/ideas/{id}/metrics` | rev | Delivery tracker: Save delivery update |
-| GET | `/projects`, `/projects/{id}` | all | Project Portfolio, project page |
+| GET | `/projects`, `/projects/{id}` | all | Project Portfolio, project page (employees see only projects they own, are on, have a task in, or that came from their idea) |
 | POST | `/projects` | rev | Create project (from approved ideas) |
 | PUT | `/projects/{id}` | team | edit status, health, progress, budget |
 | POST / PUT / DELETE | `/projects/{id}/tasks[/{taskId}]` | team (assignee may update their task) | Tasks board |
@@ -57,13 +56,12 @@ Who may call each one: **all** = any signed-in user, **rev** = reviewers and the
 | POST / PUT | `/projects/{id}/risks[/{riskId}]` | team | Risks |
 | GET | `/my-tasks` | all | My Tasks |
 | GET | `/people` | all | owner / team / assignee pickers |
-| GET | `/dashboard?range=`, `/reports?range=` | all | Dashboard, Analytics & Reports (`1m`, `3m`, `6m`, `12m`) |
+| GET | `/dashboard?range=` | all | Dashboard (employees: their own ideas and projects) |
+| GET | `/reports?range=` | rev | Analytics & Reports |
 | GET | `/notifications` | all | bell and Notifications page |
 | POST | `/notifications/read-all`, `/notifications/{nid}/read` | all | Mark as read |
 | GET / PUT | `/me` | all | Settings: profile (department, email) |
 | PUT | `/me/password` | all | Settings: change password (204) |
-| GET / POST | `/admin/users` | admin | Reviewers / Submitters pages |
-| PUT | `/admin/users/{id}/password`, `/active` | admin | reset password, disable / enable |
 
 Errors come back as `{"detail": "..."}` with 400 (bad data), 403 (not allowed for this user), 404 (not found),
 409 (not allowed in the current state, e.g. a status move outside the workflow) or 422 (missing/invalid fields).
@@ -75,7 +73,7 @@ Errors come back as `{"detail": "..."}` with 400 (bad data), 403 (not allowed fo
 | `app/main.py` | FastAPI app, CORS, error handlers, `/health`, serves the built Angular app in production |
 | `app/db.py` | PostgreSQL connection (reads `DATABASE_URL` from `.env`) |
 | `app/setup.py` | first start: creates the tables (`schema_postgres.sql`), runs upgrades, creates the starting logins |
-| `app/auth.py` | password hashing, tokens, `current_user` / `reviewer` / `admin` checks |
+| `app/auth.py` | password hashing, tokens, `current_user` / `reviewer` checks |
 | `app/models.py` | SQLAlchemy classes for the tables |
 | `app/schemas.py` | request/response shapes (camelCase JSON, matches `src/app/core/models.ts`) |
 | `app/services.py` | workflow rules (`ALLOWED` status moves), timeline entries, notifications, serialization |
@@ -86,6 +84,6 @@ Errors come back as `{"detail": "..."}` with 400 (bad data), 403 (not allowed fo
 | `app/routers/insights.py` | dashboard and reports figures |
 | `app/routers/notifications.py` | notifications |
 | `app/routers/profile.py` | the signed-in user's profile and password |
-| `app/routers/auth.py`, `admin.py` | sign in, demo sign-in, user accounts |
+| `app/routers/auth.py` | sign in |
 
-Everyone signs in (`/api/auth/login`); there is no public sign-up: the Admin creates Reviewer and Submitter accounts.
+Everyone signs in (`/api/auth/login`); there is no public sign-up and no admin role: accounts are created with `set_user.py`.

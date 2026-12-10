@@ -7,7 +7,7 @@ import { DEPARTMENTS, STATUS_OPTIONS, descriptionOf, type Idea } from '../../cor
 import { AvatarComponent, EmptyComponent, IconComponent, LoadingComponent, PillComponent } from '../../ui/ui';
 import { ideaScore } from './idea-parts';
 
-type Sort = 'newest' | 'popular' | 'score';
+type Sort = 'newest' | 'score';
 
 interface Filters {
   department: string;
@@ -25,8 +25,6 @@ let saved: Filters = { department: '', status: '', sort: 'newest', mine: false, 
 interface Row {
   idea: Idea;
   score: number;
-  likes: number;
-  liked: boolean;
   comments: number;
   summary: string;
   project: string;
@@ -35,14 +33,13 @@ interface Row {
 @Component({
   selector: 'app-library',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, IconComponent, AvatarComponent, PillComponent, EmptyComponent, LoadingComponent],
+  imports: [IconComponent, AvatarComponent, PillComponent, EmptyComponent, LoadingComponent],
   template: `
     <div class="page-head">
       <div class="row" style="gap: 14px">
         <span class="title-icon"><svg icon="bulb" class="lg"></svg></span>
-        <div><h1>Idea Library</h1><div class="sub">Explore, support and contribute to ideas from across the organization.</div></div>
+        <div><h1>Idea Library</h1><div class="sub">Explore and contribute to ideas from across the organization.</div></div>
       </div>
-      <a class="btn primary" routerLink="/ideas/new"><svg icon="plus"></svg> Submit Idea</a>
     </div>
 
     <div class="card mb-16" style="padding: 12px 14px">
@@ -63,7 +60,6 @@ interface Row {
         </select>
         <select class="select" style="width: 160px" aria-label="Sort" [value]="f().sort" (change)="set({ sort: $any($event.target).value })">
           <option value="newest">Newest first</option>
-          <option value="popular">Most supported</option>
           <option value="score">Highest AI score</option>
         </select>
         <label class="row small bold" style="gap: 6px; cursor: pointer"><input type="checkbox" [checked]="f().mine" (change)="set({ mine: $any($event.target).checked })" /> My ideas</label>
@@ -101,9 +97,6 @@ interface Row {
             <div class="meta">
               <span [avatar]="r.idea.submittedBy" class="sm"></span>
               <div class="grow"><div class="small bold truncate">{{ r.idea.submittedBy }}</div><div class="xs muted">{{ ago(r.idea.submittedAt) }}</div></div>
-              <button type="button" class="like-btn" [class.on]="r.liked" aria-label="Support idea" [disabled]="r.idea.status === 'Draft'" (click)="like($event, r.idea)">
-                <svg icon="thumbs_up" class="sm"></svg><span>{{ r.likes }}</span>
-              </button>
               <span class="like-btn" style="cursor: default"><svg icon="message" class="sm"></svg>{{ r.comments }}</span>
             </div>
           </div>
@@ -113,7 +106,7 @@ interface Row {
       <div class="card flush">
         <div class="table-wrap">
           <table class="table">
-            <thead><tr><th>Idea</th><th>Department</th><th>Author</th><th>Status</th><th>AI score</th><th>Support</th><th>Submitted</th></tr></thead>
+            <thead><tr><th>Idea</th><th>Department</th><th>Author</th><th>Status</th><th>AI score</th><th>Comments</th><th>Submitted</th></tr></thead>
             <tbody>
               @for (r of rows(); track r.idea.id) {
                 <tr class="click" (click)="open(r.idea)">
@@ -122,7 +115,7 @@ interface Row {
                   <td><div class="row" style="gap: 8px"><span [avatar]="r.idea.submittedBy" class="sm"></span><span class="small nowrap">{{ r.idea.submittedBy }}</span></div></td>
                   <td><span pill="status" [value]="r.idea.status"></span></td>
                   <td class="bold">{{ r.score }}</td>
-                  <td class="small nowrap"><span class="row gap-4"><svg icon="thumbs_up" class="sm"></svg> {{ r.likes }} &nbsp; <svg icon="message" class="sm"></svg> {{ r.comments }}</span></td>
+                  <td class="small nowrap"><span class="row gap-4"><svg icon="message" class="sm"></svg> {{ r.comments }}</span></td>
                   <td class="small muted nowrap">{{ formatDate(r.idea.submittedAt) }}</td>
                 </tr>
               }
@@ -158,14 +151,11 @@ export class LibraryComponent {
     const rows = list.map((idea) => ({
       idea,
       score: this.scoreOf(idea),
-      likes: idea.likedBy.length,
-      liked: idea.likedBy.some((n) => n.toLowerCase() === me),
       comments: idea.comments.length,
       summary: descriptionOf(idea),
       project: projects.find((p) => p.ideaIds.includes(idea.id))?.id ?? '',
     }));
     const newest = (a: Row, b: Row) => b.idea.submittedAt.localeCompare(a.idea.submittedAt) || b.idea.id.localeCompare(a.idea.id);
-    if (f.sort === 'popular') return rows.sort((a, b) => b.likes - a.likes || newest(a, b));
     if (f.sort === 'score') return rows.sort((a, b) => b.score - a.score || newest(a, b));
     return rows.sort(newest);
   });
@@ -193,10 +183,5 @@ export class LibraryComponent {
 
   protected open(i: Idea): void {
     this.router.navigate(['/ideas', i.id]);
-  }
-
-  protected like(e: Event, i: Idea): void {
-    e.stopPropagation();
-    void this.store.like(i.id);
   }
 }

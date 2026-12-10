@@ -5,13 +5,10 @@ import { AuthService } from '../../core/auth.service';
 import { IdeaStore } from '../../core/idea-store.service';
 import { ToastService } from '../../core/toast.service';
 import { addDays, today } from '../../core/date';
-import { moneyFull } from '../../core/format';
 import {
   DEPARTMENTS,
   PROJECT_ROLES,
   PROJECT_STATUS_OPTIONS,
-  descriptionOf,
-  type Idea,
   type ProjectRole,
   type ProjectStatus,
   type RoleAllocation,
@@ -27,14 +24,7 @@ const ROLE_DEFAULTS: Record<ProjectRole, RoleAllocation> = {
   'AI Engineers': { count: 1, hours: 80 },
 };
 
-const COSTS: Array<['laborCost' | 'infraCost' | 'toolingCost' | 'contingencyCost', string, number, number]> = [
-  ['laborCost', 'Labor / resources', 24000, 500],
-  ['infraCost', 'Infra / cloud', 1800, 100],
-  ['toolingCost', 'Tooling / licenses', 900, 100],
-  ['contingencyCost', 'Contingency', 1500, 100],
-];
-
-/** Drawer to turn one or more ideas into a project (reviewers and the admin). */
+/** Drawer to turn one or more ideas into a project (reviewers). */
 @Component({
   selector: 'app-create-project',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -115,26 +105,6 @@ const COSTS: Array<['laborCost' | 'infraCost' | 'toolingCost' | 'contingencyCost
             </tbody>
           </table>
         </div>
-        <div>
-          <div class="label mb-8">Budget (USD)</div>
-          <div class="form-grid">
-            @for (c of costs; track c[0]) {
-              <div class="field">
-                <label class="xs" [attr.for]="'c-' + c[0]">{{ c[1] }}</label>
-                <input class="input" [id]="'c-' + c[0]" type="number" min="0" [step]="c[3]" [ngModel]="costing()[c[0]]" (ngModelChange)="setCost(c[0], $event)" [ngModelOptions]="{ standalone: true }" />
-              </div>
-            }
-          </div>
-          <div class="small mt-8">Total: <b>{{ total() }}</b></div>
-        </div>
-        <div class="field">
-          <label for="p-metrics">Success metrics</label>
-          <textarea class="textarea" id="p-metrics" name="metrics" rows="2" maxlength="1000" placeholder="• 50% reduction in test planning time" [ngModel]="successMetrics()" (ngModelChange)="successMetrics.set($event)"></textarea>
-        </div>
-        <div class="field">
-          <label for="p-roi">Expected ROI</label>
-          <input class="input" id="p-roi" name="roi" maxlength="500" placeholder="e.g. Saves $45k/yr" [ngModel]="expectedRoi()" (ngModelChange)="expectedRoi.set($event)" />
-        </div>
       </form>
       <div footer>
         <button type="button" class="btn" (click)="closed.emit()">Cancel</button>
@@ -144,10 +114,6 @@ const COSTS: Array<['laborCost' | 'infraCost' | 'toolingCost' | 'contingencyCost
   `,
 })
 export class CreateProjectComponent implements OnInit {
-  /** Ideas ticked when the drawer opens. */
-  readonly seedIds = input<string[]>([]);
-  /** Idea whose title, description, author and department prefill the form. */
-  readonly seed = input<Idea | null>(null);
   readonly closed = output<void>();
 
   private readonly store = inject(IdeaStore);
@@ -158,7 +124,6 @@ export class CreateProjectComponent implements OnInit {
   protected readonly departments = DEPARTMENTS;
   protected readonly statuses = PROJECT_STATUS_OPTIONS;
   protected readonly roleNames = PROJECT_ROLES;
-  protected readonly costs = COSTS;
 
   protected readonly eligible = computed(() => [...this.store.shared()].sort((a, b) => ideaScore(b) - ideaScore(a)));
   protected readonly peopleNames = computed(() => {
@@ -178,22 +143,10 @@ export class CreateProjectComponent implements OnInit {
   protected readonly duration = signal('8 weeks');
   protected readonly team = signal<string[]>([]);
   protected readonly roles = signal<Record<ProjectRole, RoleAllocation>>(structuredClone(ROLE_DEFAULTS));
-  protected readonly costing = signal({ laborCost: 24000, infraCost: 1800, toolingCost: 900, contingencyCost: 1500 });
-  protected readonly successMetrics = signal('');
-  protected readonly expectedRoi = signal('');
   protected readonly busy = signal(false);
-  protected readonly total = computed(() => moneyFull(Object.values(this.costing()).reduce((s, v) => s + (Number(v) || 0), 0)));
 
   ngOnInit(): void {
-    const s = this.seed();
-    this.ideaIds.set([...this.seedIds()]);
-    this.owner.set(s?.submittedBy ?? this.auth.user()?.name ?? '');
-    if (s) {
-      this.name.set(s.title);
-      this.description.set(descriptionOf(s).slice(0, 2000));
-      this.department.set(s.department);
-      this.team.set([s.submittedBy]);
-    }
+    this.owner.set(this.auth.user()?.name ?? '');
     void this.store.loadPeople();
   }
 
@@ -203,10 +156,6 @@ export class CreateProjectComponent implements OnInit {
 
   protected setRole(r: ProjectRole, field: 'count' | 'hours', value: number): void {
     this.roles.update((all) => ({ ...all, [r]: { ...all[r], [field]: Math.max(0, Math.round(Number(value) || 0)) } }));
-  }
-
-  protected setCost(key: (typeof COSTS)[number][0], value: number): void {
-    this.costing.update((c) => ({ ...c, [key]: Math.max(0, Number(value) || 0) }));
   }
 
   protected async create(): Promise<void> {
@@ -225,9 +174,10 @@ export class CreateProjectComponent implements OnInit {
       targetDate: this.targetDate() || '',
       team: this.team(),
       roles: this.roles(),
-      costing: this.costing(),
-      successMetrics: this.successMetrics().trim(),
-      expectedRoi: this.expectedRoi().trim(),
+      // Budget, success metrics and ROI are not collected for now.
+      costing: { laborCost: 0, infraCost: 0, toolingCost: 0, contingencyCost: 0 },
+      successMetrics: '',
+      expectedRoi: '',
     });
     this.busy.set(false);
     if (!p) return;

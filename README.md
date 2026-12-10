@@ -30,26 +30,24 @@ Hosting: see [DEPLOY.md](DEPLOY.md) (Render + Supabase).
 
 ## Accounts
 
-There is no public sign-up. The `Admin` account creates Reviewer and Submitter accounts
-(sidebar: *User accounts*). With `DEMO_LOGINS=true` the login page also shows **Demo employee** and
-**Demo reviewer** buttons.
+There are two roles, Reviewer and Submitter (employee), and no public sign-up or admin account.
+The team creates accounts and resets passwords with `backend/set_user.py` (see [DEPLOY.md](DEPLOY.md)).
 
 ## Pages
 
 | Route | Who | What it covers |
 |---|---|---|
-| `/login` | anyone | Employee and Admin / Reviewer sign-in, demo buttons |
-| `/dashboard` | all | KPIs, idea status donut, pipeline, recent activity, recent ideas, project health |
-| `/ideas` | all | Idea Library: cards or table, filters, search, support |
-| `/ideas/new` | all | Submit an idea with a live AI panel (score, checklist, overlaps); save as draft |
+| `/login` | anyone | One sign-in for every account; the sidebar then shows the sections for that role |
+| `/dashboard` | all | Idea status pie chart and recent activity; employees also get all their ideas by status, reviewers get recent ideas and project health |
+| `/ideas` | reviewers | Idea Library: cards or table, filters, search |
+| `/ideas/new` | all | Submit an idea with a live AI panel (score, checklist, overlaps), then answer the AI follow-up and save a refined description as the next version; or save as draft |
 | `/ideas/:id` | all | Idea page: AI evaluation, follow-up chat, suggestions, discussion, similar ideas, timeline |
-| `/review`, `/review/:id` | reviewers | Review queue and workspace: decide with a rationale, link / merge, create project, delivery tracker |
-| `/projects`, `/projects/:id` | all | Portfolio and project page: tasks board, milestones, risks, team & budget, activity |
-| `/tasks` | all | Tasks assigned to me across projects |
-| `/reports` | all | Trends, project performance, contributors, departments, criteria, planned vs actual, CSV export |
+| `/review`, `/review/:id` | reviewers | Review queue and workspace: decide with reviewer comments, link / merge, delivery tracker |
+| `/projects`, `/projects/:id` | all | Portfolio (employees: only their own projects) and project page: tasks board, milestones, risks, team & budget, activity |
+| `/tasks` | reviewers | Tasks assigned to me across projects |
+| `/reports` | reviewers | Trends, project performance, contributors, departments, criteria, planned vs actual |
 | `/notifications` | all | Notifications by type |
-| `/settings` | all | Profile, password, AI engine info |
-| `/admin/reviewers`, `/admin/submitters` | admin | Create accounts, reset passwords, disable / enable |
+| `/settings` | all | Profile, password, AI engine info (opened from the profile menu, bottom left) |
 
 The AI assistant (bottom-right button) answers questions about the ideas and projects on screen.
 
@@ -72,7 +70,7 @@ src/
     layout/                         shell (sidebar, top bar, search, bell), assistant panel
     ui/                             icons, avatar, pills, modal, confirm, tooltip, SVG charts
     pages/                          login, dashboard, ideas, review, projects, tasks, reports,
-                                    notifications, settings, admin
+                                    notifications, settings
 backend/                            FastAPI API (see backend/README.md)
 ```
 

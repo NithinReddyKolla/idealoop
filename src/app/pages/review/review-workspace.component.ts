@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { IdeaStore } from '../../core/idea-store.service';
 import { ToastService } from '../../core/toast.service';
 import { formatDateTime } from '../../core/date';
@@ -8,7 +8,6 @@ import { descriptionOf, type Decision } from '../../core/models';
 import { score10, scorecard, similarIdeas } from '../../core/scorecard';
 import { EmptyComponent, IconComponent, LoadingComponent, PillComponent } from '../../ui/ui';
 import { CommentsComponent, ScorecardComponent, SimilarListComponent, TimelineComponent } from '../ideas/idea-parts';
-import { CreateProjectComponent } from '../projects/create-project.component';
 import { DeliveryTrackerComponent } from './delivery-tracker.component';
 
 /** Reviewer view of one idea: AI evaluation, decision with rationale, history, discussion, overlaps and delivery. */
@@ -26,7 +25,6 @@ import { DeliveryTrackerComponent } from './delivery-tracker.component';
     SimilarListComponent,
     TimelineComponent,
     CommentsComponent,
-    CreateProjectComponent,
     DeliveryTrackerComponent,
   ],
   template: `
@@ -46,7 +44,6 @@ import { DeliveryTrackerComponent } from './delivery-tracker.component';
         </div>
         <div class="row">
           <a class="btn" [routerLink]="['/ideas', i.id]"><svg icon="eye"></svg> Author view</a>
-          <button type="button" class="btn primary" (click)="creating.set(true)"><svg icon="rocket"></svg> Create project</button>
         </div>
       </div>
 
@@ -57,7 +54,12 @@ import { DeliveryTrackerComponent } from './delivery-tracker.component';
           <div class="card">
             <div class="section-title">Department</div>
             <div class="small bold">{{ i.department }}</div>
-            <div class="section-title mt-16">Description</div>
+            <div class="section-title mt-16 row gap-6">
+              Description
+              @if (i.revision > 1) {
+                <span class="tag" style="background: var(--good-bg); color: var(--good-ink)" data-tip="The author updated the description after submitting (for example after the AI follow-up). This is the latest version; the history lists each change.">Refined by the author · v{{ i.revision }}</span>
+              }
+            </div>
             <div class="prose">{{ description() }}</div>
             @if (i.answers.length) {
               <div class="section-title mt-16">Answers to the AI follow-up</div>
@@ -78,17 +80,17 @@ import { DeliveryTrackerComponent } from './delivery-tracker.component';
             }
             <hr class="sep" />
             <div class="field">
-              <label for="revComment">Reviewer comment / rationale</label>
+              <label for="revComment">Reviewer comments</label>
               <textarea class="textarea" id="revComment" rows="3" maxlength="1000" placeholder="Add your evaluation comments…" [class.invalid]="invalid()"
                         [ngModel]="rationale()" (ngModelChange)="rationale.set($event); invalid.set(false)"></textarea>
             </div>
-            <div class="row wrap gap-6 mt-12">
+            <div class="decision-grid mt-12">
               <button type="button" class="btn success sm" [disabled]="busy() || !can('Approved')" (click)="decide('Approved')"><svg icon="check"></svg> Approve</button>
               <button type="button" class="btn warn sm" [disabled]="busy() || !can('Needs Revision')" (click)="decide('Needs Revision')"><svg icon="refresh"></svg> Request changes</button>
               <button type="button" class="btn danger sm" [disabled]="busy() || !can('Rejected')" (click)="decide('Rejected')"><svg icon="x"></svg> Reject</button>
               <button type="button" class="btn sm" [disabled]="busy() || !can('Parked')" (click)="decide('Parked')"><svg icon="pause"></svg> Park</button>
               @if (i.status === 'Submitted') {
-                <button type="button" class="btn ghost sm" [disabled]="busy()" (click)="startReview()"><svg icon="clock"></svg> Start review</button>
+                <button type="button" class="btn ghost sm span-2" [disabled]="busy()" (click)="startReview()"><svg icon="clock"></svg> Start review</button>
               }
             </div>
             @if (i.status === 'Approved') {
@@ -125,9 +127,6 @@ import { DeliveryTrackerComponent } from './delivery-tracker.component';
         }
       }
 
-      @if (creating()) {
-        <app-create-project [seedIds]="[i.id].concat(i.links)" [seed]="i" (closed)="creating.set(false)" />
-      }
     }
   `,
 })
@@ -137,6 +136,7 @@ export class ReviewWorkspaceComponent {
 
   protected readonly store = inject(IdeaStore);
   private readonly toast = inject(ToastService);
+  private readonly router = inject(Router);
 
   protected readonly idea = computed(() => this.store.byId(this.ideaId()));
   protected readonly description = computed(() => descriptionOf(this.idea()!));
@@ -154,7 +154,6 @@ export class ReviewWorkspaceComponent {
   protected readonly rationale = signal('');
   protected readonly invalid = signal(false);
   protected readonly busy = signal(false);
-  protected readonly creating = signal(false);
 
   constructor() {
     // Start from the last decision's rationale when another idea is opened.
@@ -179,7 +178,9 @@ export class ReviewWorkspaceComponent {
     this.busy.set(true);
     const ok = await this.store.decide(this.ideaId(), decision, rationale);
     this.busy.set(false);
-    if (ok) this.toast.show(`Decision saved: ${decision}`);
+    if (!ok) return;
+    this.toast.show(`Decision saved: ${decision}`);
+    this.router.navigate(['/review']);
   }
 
   protected async startReview(): Promise<void> {

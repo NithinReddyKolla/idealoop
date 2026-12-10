@@ -26,23 +26,29 @@ let lastTab: TabKey = 'all';
     <div class="page-head">
       <div class="row" style="gap: 14px">
         <span class="title-icon"><svg icon="folder" class="lg"></svg></span>
-        <div><h1>Project Portfolio</h1><div class="sub">Turn approved ideas into successful projects.</div></div>
+        @if (auth.isReviewer()) {
+          <div><h1>Project Portfolio</h1><div class="sub">Turn approved ideas into successful projects.</div></div>
+        } @else {
+          <div><h1>My Projects</h1><div class="sub">Projects you own, work on, or that grew from your ideas.</div></div>
+        }
       </div>
       @if (auth.isReviewer()) {
         <button type="button" class="btn primary" (click)="creating.set(true)"><svg icon="plus"></svg> Create project</button>
       }
     </div>
 
-    <div class="grid g-4 mb-16">
+    <div class="grid mb-16" [class.g-4]="auth.isReviewer()" [class.g-3]="!auth.isReviewer()">
       <div class="card kpi"><span class="kpi-icon tone-blue"><svg icon="folder"></svg></span><div><div class="label">Total projects</div><div class="value">{{ all().length }}</div></div></div>
       <div class="card kpi">
         <span class="kpi-icon tone-green"><svg icon="check_circle"></svg></span>
         <div><div class="label">On track</div><div class="value">{{ health('On Track') }}</div><div class="delta flat">{{ health('At Risk') }} at risk · {{ health('Delayed') }} delayed</div></div>
       </div>
-      <div class="card kpi">
-        <span class="kpi-icon tone-violet"><svg icon="dollar"></svg></span>
-        <div><div class="label">Total budget</div><div class="value">{{ money(budget().total) }}</div><div class="delta flat">{{ money(budget().spent) }} spent ({{ budget().pct }}%)</div></div>
-      </div>
+      @if (auth.isReviewer()) {
+        <div class="card kpi">
+          <span class="kpi-icon tone-violet"><svg icon="dollar"></svg></span>
+          <div><div class="label">Total budget</div><div class="value">{{ money(budget().total) }}</div><div class="delta flat">{{ money(budget().spent) }} spent ({{ budget().pct }}%)</div></div>
+        </div>
+      }
       <div class="card kpi"><span class="kpi-icon tone-amber"><svg icon="trophy"></svg></span><div><div class="label">Completed</div><div class="value">{{ completed() }}</div></div></div>
     </div>
 
@@ -80,7 +86,7 @@ let lastTab: TabKey = 'all';
         </div>
       } @else {
         <div style="padding: 20px">
-          <app-empty icon="folder" [text]="all().length ? 'No projects in this view.' : 'No projects yet. Approved ideas become projects here.'" />
+          <app-empty icon="folder" [text]="all().length ? 'No projects in this view.' : auth.isReviewer() ? 'No projects yet. Approved ideas become projects here.' : 'You are not on any project yet. When one of your ideas becomes a project, it shows up here.'" />
         </div>
       }
     </div>

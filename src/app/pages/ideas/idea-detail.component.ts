@@ -39,12 +39,12 @@ const VERDICT = {
     EditIdeaComponent,
   ],
   template: `
-    <a class="crumb" routerLink="/ideas"><svg icon="arrow_left" class="sm"></svg> Back to ideas</a>
+    <a class="crumb" [routerLink]="reviewer() ? '/ideas' : '/dashboard'"><svg icon="arrow_left" class="sm"></svg> {{ reviewer() ? 'Back to ideas' : 'Back to dashboard' }}</a>
     @if (!idea()) {
       @if (store.loadState() === 'loading') {
         <app-loading />
       } @else {
-        <div class="card"><app-empty icon="search" [text]="'Idea ' + ideaId() + ' was not found.'"><a class="btn mt-12" routerLink="/ideas">Go to the library</a></app-empty></div>
+        <div class="card"><app-empty icon="search" [text]="'Idea ' + ideaId() + ' was not found.'"><a class="btn mt-12" [routerLink]="reviewer() ? '/ideas' : '/dashboard'">{{ reviewer() ? 'Go to the library' : 'Go to the dashboard' }}</a></app-empty></div>
       }
     } @else {
       @let i = idea()!;

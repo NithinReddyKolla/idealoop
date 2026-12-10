@@ -381,12 +381,12 @@ class NotificationsOut(Camel):
 class PersonOut(Camel):
     name: str
     department: str
-    role: Literal["Submitter", "Reviewer", "Admin"]
+    role: Literal["Submitter", "Reviewer"]
 
 
 class ProfileOut(Camel):
     name: str
-    role: Literal["Submitter", "Reviewer", "Admin"]
+    role: Literal["Submitter", "Reviewer"]
     department: str
     email: str
 
@@ -408,43 +408,11 @@ class LoginIn(Camel):
     password: str = Field(min_length=1, max_length=200)
 
 
-class DemoLoginIn(Camel):
-    role: Literal["Reviewer", "Submitter"]
-
-
 class SessionUser(Camel):
     name: str
-    role: Literal["Submitter", "Reviewer", "Admin"]
+    role: Literal["Submitter", "Reviewer"]
 
 
 class AuthOut(Camel):
     token: str
     user: SessionUser
-
-
-# ---------- admin: user accounts ----------
-
-UserType = Literal["Submitter", "Reviewer"]
-
-
-class AccountOut(Camel):
-    id: int
-    name: str
-    role: UserType
-    active: bool
-    created_at: str
-    ideas: int  # ideas submitted (Submitter) or decisions made (Reviewer)
-
-
-class AccountCreate(Camel):
-    name: Name
-    password: str = Field(min_length=6, max_length=200)
-    role: UserType
-
-
-class PasswordReset(Camel):
-    password: str = Field(min_length=6, max_length=200)
-
-
-class ActiveSet(Camel):
-    active: bool

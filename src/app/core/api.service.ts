@@ -88,7 +88,7 @@ export interface ProjectUpdate {
 
 export interface Profile {
   name: string;
-  role: 'Submitter' | 'Reviewer' | 'Admin';
+  role: 'Submitter' | 'Reviewer';
   department: string;
   email: string;
 }

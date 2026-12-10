@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from .db import get_session
 from .setup import init_database
-from .routers import admin, auth, delivery, ideas, insights, notifications, profile, projects, review
+from .routers import auth, delivery, ideas, insights, notifications, profile, projects, review
 
 
 @asynccontextmanager
@@ -33,7 +33,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (auth.router, profile.router, admin.router, ideas.router, review.router, delivery.router, projects.router,
+for r in (auth.router, profile.router, ideas.router, review.router, delivery.router, projects.router,
           notifications.router, insights.router):
     app.include_router(r, prefix="/api")
 

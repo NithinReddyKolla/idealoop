@@ -1,6 +1,6 @@
 """Dashboard and Analytics & Reports: numbers computed from the database (ported from the v2 prototype's repository.py).
 
-Drafts never count. On the dashboard, reviewers and the admin see the whole portfolio; submitters see their own ideas
+Drafts never count. On the dashboard, reviewers see the whole portfolio; submitters see their own ideas
 and the projects those ideas are part of (or that they own or work on).
 """
 import json
@@ -12,11 +12,11 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from ..auth import REVIEW_ROLES, current_user
+from ..auth import REVIEW_ROLES, current_user, reviewer
 from ..db import get_session
 from ..models import Idea, IdeaEvaluation, IdeaEvent, Implementation, Project, ProjectActivity, User
 from .. import services as svc
-from .projects import _load as load_projects
+from .projects import _load as load_projects, visible_to
 
 router = APIRouter(tags=["insights"])
 
@@ -78,9 +78,7 @@ def dashboard(range: Range = "6m", s: Session = Depends(get_session), user: User
     projects = load_projects(s)
     in_project = {i.code for p in projects for i in p.ideas}
     if not reviewer:
-        mine = {i.code for i in pool}
-        projects = [p for p in projects if mine & {i.code for i in p.ideas} or p.owner_name.lower() == user.name.lower()
-                    or any(m.id == user.id for m in p.members)]
+        projects = [p for p in projects if visible_to(p, user)]
     active = [p for p in projects if p.status in ACTIVE]
     health = Counter(p.health for p in active)
     approved = lambda lst: sum(1 for i in lst if i.status == "Approved")  # noqa: E731
@@ -121,7 +119,7 @@ def dashboard(range: Range = "6m", s: Session = Depends(get_session), user: User
 
 
 @router.get("/reports")
-def reports(range: Range = "6m", s: Session = Depends(get_session), _: User = Depends(current_user)):
+def reports(range: Range = "6m", s: Session = Depends(get_session), _: User = Depends(reviewer)):
     pool = list(s.scalars(select(Idea).where(Idea.status != "Draft").options(selectinload(Idea.submitter))))
     today = svc.today_local()
     keys = [_month_start(today, k).strftime("%Y-%m") for k in _months_back(MONTHS[range])]

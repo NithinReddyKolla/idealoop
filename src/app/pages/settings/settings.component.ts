@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+
 import { Api, type Profile } from '../../core/api.service';
 import { AuthService } from '../../core/auth.service';
 import { IdeaStore } from '../../core/idea-store.service';
@@ -11,7 +11,7 @@ import { AvatarComponent, IconComponent, LoadingComponent } from '../../ui/ui';
 @Component({
   selector: 'app-settings',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, RouterLink, IconComponent, AvatarComponent, LoadingComponent],
+  imports: [FormsModule, IconComponent, AvatarComponent, LoadingComponent],
   template: `
     <div class="page-head">
       <div class="row" style="gap: 14px">
@@ -46,7 +46,7 @@ import { AvatarComponent, IconComponent, LoadingComponent } from '../../ui/ui';
               <input class="input" id="s-email" name="email" type="email" maxlength="200" autocomplete="email" placeholder="you@company.com" [(ngModel)]="email" />
             </div>
           </div>
-          <div class="callout info mt-12"><svg icon="info" class="sm"></svg><span class="small">Your name is your sign-in name. Ask the admin if it needs to change.</span></div>
+          <div class="callout info mt-12"><svg icon="info" class="sm"></svg><span class="small">Your name is your sign-in name. Ask the IdeaSphere team if it needs to change.</span></div>
           <button type="submit" class="btn primary mt-16" [disabled]="busy()">Save profile</button>
         </form>
 
@@ -72,17 +72,6 @@ import { AvatarComponent, IconComponent, LoadingComponent } from '../../ui/ui';
           </p>
           <div class="row wrap gap-6"><span class="tag">Relevance</span><span class="tag">Feasibility</span><span class="tag">Scalability</span><span class="tag">Cost effectiveness</span><span class="tag">Business use</span><span class="tag">Strategic impact</span></div>
         </div>
-
-        @if (auth.isAdmin()) {
-          <div class="card">
-            <div class="card-head"><h3 class="row gap-6"><svg icon="shield"></svg> User accounts</h3></div>
-            <p class="small muted" style="margin-top: 0">Create accounts, reset passwords, and disable or enable sign-in.</p>
-            <div class="row">
-              <a class="btn" routerLink="/admin/reviewers"><svg icon="shield"></svg> Reviewers</a>
-              <a class="btn" routerLink="/admin/submitters"><svg icon="users"></svg> Submitters</a>
-            </div>
-          </div>
-        }
 
         <div class="card">
           <div class="card-head"><h3>About</h3></div>
@@ -112,7 +101,7 @@ export class SettingsComponent {
   }
 
   protected roleLabel(role: Profile['role']): string {
-    return { Admin: 'Admin / Reviewer', Reviewer: 'Reviewer', Submitter: 'Employee' }[role];
+    return { Reviewer: 'Reviewer', Submitter: 'Employee' }[role];
   }
 
   private show(p: Profile): void {
