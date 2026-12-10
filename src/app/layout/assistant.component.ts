@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, inject, input, output, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, inject, input, output, signal, viewChild, type WritableSignal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AiService, type AssistantDraft, type AssistantMode } from '../core/ai.service';
 import { errorMessage } from '../core/api.service';
@@ -10,12 +10,22 @@ import { AvatarComponent, IconComponent } from '../ui/ui';
 interface Message {
   me: boolean;
   text: string;
+  error?: boolean;
   drafts?: AssistantDraft[];
 }
 
-/** Chat history survives closing and reopening the panel (until the page reloads or another user signs in). */
-const LOG = signal<Message[]>([]);
+/**
+ * Chat history per assistant and idea ("reviewer:IDEA-012"), so the review page's inline chat and the floating
+ * panel show the same conversation about an idea. It survives closing the panel, until the page reloads or
+ * another user signs in.
+ */
+const LOGS = new Map<string, WritableSignal<Message[]>>();
 let logOwner = '';
+function logFor(key: string): WritableSignal<Message[]> {
+  let l = LOGS.get(key);
+  if (!l) LOGS.set(key, (l = signal<Message[]>([])));
+  return l;
+}
 /** Claude conversation per assistant and idea, so follow-up questions keep their context. */
 const SESSIONS = new Map<string, string>();
 
@@ -31,20 +41,30 @@ const DRAFT_LABEL: Record<string, string> = {
 
 const MODE_LABEL: Record<AssistantMode, string> = { submitter: 'Idea coach', reviewer: 'Review analyst', owner: 'Delivery assistant' };
 
-/** Floating AI assistant: answers from the ideas, scorecards and projects in the browser (no external calls). */
+/**
+ * The AI assistant: floating (the ✦ button), or embedded in a page (`embedded`, e.g. the review workspace's
+ * "Ask AI about this idea"). Claude when the AI service is up; otherwise rules-based answers in the browser.
+ */
 @Component({
   selector: 'app-assistant',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [FormsModule, IconComponent, AvatarComponent],
   template: `
-    <div class="assistant" role="dialog" aria-label="IdeaSphere AI Assistant">
+    <div class="assistant" [class.embedded]="embedded()" [attr.role]="embedded() ? 'region' : 'dialog'" aria-label="IdeaSphere AI Assistant">
       <header>
         <span class="avatar sm" style="background: rgba(255, 255, 255, 0.15)"><svg icon="sparkles" class="sm"></svg></span>
         <div class="grow">
-          <b>IdeaSphere AI · {{ claude() ? modeLabel[mode()] : 'built-in' }}</b>
-          <div class="xs" style="color: #aab6d3">{{ scope() ? 'Looking at ' + scope() : 'Ask about ideas, overlaps, and projects' }}{{ claude() ? ' · Claude' : '' }}</div>
+          @if (embedded()) {
+            <b>Ask AI about this idea</b>
+            <div class="xs" style="color: #aab6d3">Scores, risks, similar ideas, a draft for the author{{ claude() ? '' : ' · built-in answers (AI service offline)' }}</div>
+          } @else {
+            <b>IdeaSphere AI · {{ claude() ? modeLabel[mode()] : 'built-in' }}</b>
+            <div class="xs" style="color: #aab6d3">{{ scope() ? 'Looking at ' + scope() : 'Ask about ideas, overlaps, and projects' }}{{ claude() ? ' · Claude' : '' }}</div>
+          }
         </div>
-        <button type="button" class="x-btn" style="color: #fff" aria-label="Close" (click)="closed.emit()"><svg icon="x"></svg></button>
+        @if (!embedded()) {
+          <button type="button" class="x-btn" style="color: #fff" aria-label="Close" (click)="closed.emit()"><svg icon="x"></svg></button>
+        }
       </header>
       <div class="log" #logBox>
         @for (m of log(); track $index) {
@@ -56,6 +76,9 @@ const MODE_LABEL: Record<AssistantMode, string> = { submitter: 'Idea coach', rev
               <span class="avatar sm" style="background: var(--primary)">AI</span>
               <div class="grow">
                 <div class="bubble" [innerHTML]="html(m.text)"></div>
+                @if (embedded() && mode() === 'reviewer' && !m.error) {
+                  <button type="button" class="btn ghost xs mt-4" (click)="useText.emit(plain(m.text))"><svg icon="edit" class="sm"></svg> Use as my rationale</button>
+                }
                 @for (d of m.drafts ?? []; track $index) {
                   <details class="bubble mt-4" style="background: var(--surface-2, #f4f6fb)">
                     <summary class="xs bold" style="cursor: pointer">Draft · {{ draftLabel(d.type) }}{{ d.idea_ids.length ? ' · ' + d.idea_ids.join(', ') : '' }}</summary>
@@ -70,8 +93,13 @@ const MODE_LABEL: Record<AssistantMode, string> = { submitter: 'Idea coach', rev
           <div class="msg">
             <span class="avatar sm" style="background: var(--primary)">AI</span>
             <div class="bubble">
-              Hi {{ firstName() }}! I can help you strengthen an idea, find overlapping ideas, or summarise implementation progress. Open an idea first
-              to get idea-specific advice.
+              @if (embedded() && mode() === 'reviewer') {
+                Hi {{ firstName() }}! Ask me anything about {{ scope() }}: why it scored as it did, its risks, how it compares with
+                similar ideas, or ask me to draft your feedback. I only recommend; you decide.
+              } @else {
+                Hi {{ firstName() }}! I can help you strengthen an idea, find overlapping ideas, or summarise implementation progress. Open an idea first
+                to get idea-specific advice.
+              }
             </div>
           </div>
         }
@@ -95,14 +123,17 @@ const MODE_LABEL: Record<AssistantMode, string> = { submitter: 'Idea coach', rev
 })
 export class AssistantComponent {
   readonly ideaId = input<string | null>(null);
+  /** Shown inside a page instead of as the floating panel. */
+  readonly embedded = input(false);
   readonly closed = output<void>();
+  /** Embedded, reviewer: "Use as my rationale" under an AI reply. */
+  readonly useText = output<string>();
 
   private readonly auth = inject(AuthService);
   private readonly store = inject(IdeaStore);
   private readonly ai = inject(AiService);
   private readonly logEl = viewChild.required<ElementRef<HTMLElement>>('logBox');
 
-  protected readonly log = LOG;
   protected readonly text = signal('');
   protected readonly typing = signal(false);
   protected readonly userName = computed(() => this.auth.user()?.name ?? '');
@@ -123,6 +154,8 @@ export class AssistantComponent {
     if (!i) return null;
     return this.mode() !== 'submitter' || this.store.isMine(i) ? i.id : null;
   });
+  private readonly key = computed(() => `${this.mode()}:${this.scope() ?? ''}`);
+  protected readonly log = computed(() => logFor(this.key())());
   protected readonly prompts = computed(() => {
     if (!this.claude()) {
       return this.auth.isReviewer()
@@ -132,7 +165,7 @@ export class AssistantComponent {
     switch (this.mode()) {
       case 'reviewer':
         return this.scope()
-          ? ['Should we approve this? Why?', 'Second opinion on feasibility', 'Draft feedback for the author']
+          ? ['Should we approve this? Why?', 'What are the biggest risks?', 'How is it different from similar ideas?', 'Draft feedback for the author']
           : ['Top P1 ideas right now', 'Which ideas overlap and should be merged?', 'Compare the DevOps ideas'];
       case 'owner':
         return ['Are we on track?', 'Planned vs actual impact', 'Draft this week\'s progress update'];
@@ -146,7 +179,7 @@ export class AssistantComponent {
   constructor() {
     if (logOwner !== this.userName()) {
       logOwner = this.userName();
-      LOG.set([]);
+      LOGS.clear();
       SESSIONS.clear();
     }
     if (this.ai.available() === null) void this.ai.checkStatus();
@@ -161,6 +194,11 @@ export class AssistantComponent {
 
   protected html(md: string): string {
     return markdownToHtml(md);
+  }
+
+  /** An AI reply as plain text for the rationale box (no Markdown marks). */
+  protected plain(md: string): string {
+    return md.replace(/\*\*(.+?)\*\*/g, '$1').replace(/\*(.+?)\*/g, '$1').replace(/^\s*- /gm, '• ').trim().slice(0, 1000);
   }
 
   protected draftLabel(type: string): string {
@@ -180,10 +218,12 @@ export class AssistantComponent {
     return lines.slice(0, 40).join('\n');
   }
 
-  protected ask(q: string): void {
+  /** Sends a question (also called by the page, e.g. the verdict chip's "Ask AI why"). */
+  ask(q: string): void {
     const query = q.trim();
     if (!query || this.typing()) return;
-    LOG.update((l) => [...l, { me: true, text: query }]);
+    const log = logFor(this.key());
+    log.update((l) => [...l, { me: true, text: query }]);
     this.typing.set(true);
     if (this.claude()) {
       void this.askClaude(query);
@@ -197,7 +237,7 @@ export class AssistantComponent {
         userName: this.userName(),
         active: this.store.byId(this.ideaId()),
       });
-      LOG.update((l) => [...l, { me: false, text: answer }]);
+      log.update((l) => [...l, { me: false, text: answer }]);
       this.typing.set(false);
     }, 350);
   }
@@ -205,14 +245,15 @@ export class AssistantComponent {
   private async askClaude(message: string): Promise<void> {
     const mode = this.mode();
     const ideaId = this.scope();
-    const key = `${mode}:${ideaId ?? ''}`;
+    const key = this.key();
+    const log = logFor(key);
     try {
       const r = await this.ai.ask({ mode, message, ideaId, sessionId: SESSIONS.get(key) ?? null });
       SESSIONS.set(key, r.sessionId);
       if (r.reviewTriggered && ideaId) this.ai.expect(ideaId);
-      LOG.update((l) => [...l, { me: false, text: r.reply, drafts: r.drafts }]);
+      log.update((l) => [...l, { me: false, text: r.reply, drafts: r.drafts }]);
     } catch (e) {
-      LOG.update((l) => [...l, { me: false, text: `Sorry, I couldn't reach Claude: ${errorMessage(e)}` }]);
+      log.update((l) => [...l, { me: false, error: true, text: `Sorry, I couldn't reach the AI: ${errorMessage(e)}` }]);
     }
     this.typing.set(false);
   }

@@ -18,6 +18,7 @@ from idealoop_ai.config import get_settings
 from idealoop_ai.embeddings import embed
 from idealoop_ai.models import ChatResponse, Comment, ReviewerChatRequest
 from idealoop_ai.store.base import Store
+from idealoop_ai.scoring import queue_entry
 from idealoop_ai.visibility import full_review_view
 
 INSTRUCTIONS = """
@@ -35,6 +36,16 @@ clear recommendation. The human decides.
   the reviewer it is ready for them to review and apply.
 - When drafting feedback for a submitter, write it to the submitter: constructive and specific,
   without revealing the overall priority score or other people's idea details.
+
+How to answer (the reply is shown in a small chat panel beside the decision box):
+- Answer the question asked, first, in one sentence. Then at most 4 short bullets of evidence
+  (a score, a finding, an idea ID). No headings, no numbered plans, no acceptance criteria.
+- Keep the whole reply under 120 words. A drafted comment or rationale may be up to 80 words,
+  written so the reviewer can paste it as is.
+- Offer more detail in one short closing question only when it is genuinely useful, e.g. "Want a
+  merge proposal?". Never list several follow-up options.
+- The priority score is the weighted score shown on the reviewer's screen (0-100, P1-P4); use the
+  number from the review, never compute your own.
 """
 
 ReviewAgent = Literal["duplicate", "evaluation", "feasibility", "cost", "improvement"]
@@ -58,26 +69,26 @@ def _tools(store: Store, turn: Turn, scoped_idea_id: Optional[str], comments: li
             band: Optional priority band filter: "P1", "P2", "P3" or "P4".
         """
         rows = []
+        settled = await store.settled_reviews()  # R2: the same score the reviewer screens show
         for idea in await store.list_ideas():
             if department and idea.department.lower() != department.lower():
                 continue
-            if status and idea.status != status:
+            if status and idea.status.lower() != status.lower():
                 continue
-            review = await store.latest_review(idea.id)
-            p = review.agents["priority"].result if review and review.agents["priority"].result else {}
-            if band and p.get("priority_band") != band:
+            q = queue_entry(settled.get(idea.id))
+            if band and q.get("priority_band") != band:
                 continue
-            dup = review.agents["duplicate"].result if review and review.agents["duplicate"].result else {}
             rows.append(
                 {
                     "id": idea.id,
                     "title": idea.title,
                     "department": idea.department,
                     "status": idea.status,
-                    "priority_score": p.get("priority_score"),
-                    "priority_band": p.get("priority_band"),
-                    "ai_recommendation": p.get("recommended_status"),
-                    "duplicate_verdict": dup.get("verdict"),
+                    "score_state": q["state"],
+                    "priority_score": q.get("priority_score"),
+                    "priority_band": q.get("priority_band"),
+                    "ai_recommendation": q.get("recommendation"),
+                    "closest_match": q.get("top_match"),
                 }
             )
         rows.sort(key=lambda r: r["priority_score"] or -1, reverse=True)
