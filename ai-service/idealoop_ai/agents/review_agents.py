@@ -7,6 +7,7 @@ recommended status for a human reviewer.
 
 from typing import Optional
 
+from idealoop_ai.scoring import priority_from
 from idealoop_ai.agents.llm import clamp_score, format_idea, format_portfolio, run_structured
 from idealoop_ai.config import get_settings
 from idealoop_ai.embeddings import embed_idea
@@ -275,40 +276,24 @@ Guidelines (use judgement, explain any departure):
 - parked + park: aligned but low priority right now, or blocked.
 - approved + proceed: priority band P1/P2, feasible, no hard blockers.
 
-Write a rationale that ties the scores and findings together, the concrete next steps, and your confidence.
+Write a two-sentence rationale that ties the scores and findings together, at most 3 concrete next steps,
+and your confidence.
 """
-
-
-def _band(score: float) -> str:
-    if score >= 75:
-        return "P1"
-    if score >= 60:
-        return "P2"
-    if score >= 45:
-        return "P3"
-    return "P4"
 
 
 def compute_priority(
     evaluation: EvaluationResult, feasibility: FeasibilityResult, cost: CostEstimate
 ) -> tuple[float, str, list[PriorityBreakdownItem]]:
-    s = get_settings()
-    rows = [
-        ("business_impact", evaluation.business_impact.score, s.weight_business_impact),
-        ("strategic_alignment", evaluation.strategic_alignment.score, s.weight_strategic_alignment),
-        ("feasibility", feasibility.feasibility.score, s.weight_feasibility),
-        ("cost_effort", cost.cost_effort.score, s.weight_cost_effort),
-        ("clarity", evaluation.clarity.score, s.weight_clarity),
-    ]
-    total_weight = sum(w for _, _, w in rows) or 1.0
-    breakdown = [
-        PriorityBreakdownItem(
-            criterion=name, score=score, weight=weight, weighted_points=round(score * 10 * weight / total_weight, 2)
-        )
-        for name, score, weight in rows
-    ]
-    total = round(sum(b.weighted_points for b in breakdown), 1)
-    return total, _band(total), breakdown
+    """The priority score, band and breakdown: the same function the reviewer screens use (scoring.py, R2)."""
+    p = priority_from({
+        "business_impact": evaluation.business_impact.score,
+        "strategic_alignment": evaluation.strategic_alignment.score,
+        "feasibility": feasibility.feasibility.score,
+        "cost_effectiveness": cost.cost_effort.score,
+        "clarity": evaluation.clarity.score,
+    })
+    assert p is not None  # every criterion is present
+    return p["priority_score"], p["priority_band"], [PriorityBreakdownItem(**b) for b in p["breakdown"]]
 
 
 async def run_priority(

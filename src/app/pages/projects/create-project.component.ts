@@ -17,7 +17,7 @@ import {
   type RoleAllocation,
 } from '../../core/models';
 import { AvatarComponent, IconComponent, ModalComponent, PillComponent } from '../../ui/ui';
-import { ideaScore } from '../ideas/idea-parts';
+import { AiService, scoreValue } from '../../core/ai.service';
 
 const ROLE_DEFAULTS: Record<ProjectRole, RoleAllocation> = {
   PMO: { count: 1, hours: 30 },
@@ -154,13 +154,22 @@ export class CreateProjectComponent implements OnInit {
   private readonly auth = inject(AuthService);
   private readonly toast = inject(ToastService);
   private readonly router = inject(Router);
+  private readonly ai = inject(AiService);
 
   protected readonly departments = DEPARTMENTS;
   protected readonly statuses = PROJECT_STATUS_OPTIONS;
   protected readonly roleNames = PROJECT_ROLES;
   protected readonly costs = COSTS;
 
-  protected readonly eligible = computed(() => [...this.store.shared()].sort((a, b) => ideaScore(b) - ideaScore(a)));
+  /** Highest AI priority first (R2). */
+  protected readonly eligible = computed(() => {
+    const s = this.ai.scores();
+    return [...this.store.shared()].sort((a, b) => scoreValue(s[b.id]) - scoreValue(s[a.id]));
+  });
+
+  constructor() {
+    void this.ai.loadScores();
+  }
   protected readonly peopleNames = computed(() => {
     const names = this.store.people().map((p) => p.name);
     const me = this.auth.user()?.name ?? '';

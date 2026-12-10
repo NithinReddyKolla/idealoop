@@ -96,23 +96,29 @@ export class DonutComponent {
   });
 }
 
-/** Score ring out of 10 (green / amber / red by score). */
+/** Score ring out of 10, or out of 100 for the reviewers' priority score (green / amber / red by score). */
 @Component({
   selector: 'app-score-ring',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [DonutComponent],
-  template: `<app-donut [data]="data()" [size]="size()" [thickness]="9" [top]="score() == null ? '—' : score()!.toFixed(1)" bottom="/ 10" />`,
+  template: `<app-donut [data]="data()" [size]="size()" [thickness]="9" [top]="score() == null ? '—' : fmt(score()!)" [bottom]="'/ ' + max()" />`,
 })
 export class ScoreRingComponent {
-  /** Out of 10, or null when not scored. */
+  /** Out of max, or null when not scored. */
   readonly score = input.required<number | null>();
   readonly size = input(92);
+  /** 10 for criterion averages, 100 for the reviewers' priority score. */
+  readonly max = input<10 | 100>(10);
+  readonly label = input('Overall score');
+  protected readonly fmt = (v: number) => (this.max() === 100 ? String(Math.round(v)) : v.toFixed(1));
   protected readonly data = computed(() => {
+    const m = this.max();
     const v = this.score() ?? 0;
-    const color = this.score() == null ? C.neutral : v >= 7.5 ? C.good : v >= 5.5 ? C.warn : C.crit;
+    const tenths = (v / m) * 10; // same colour thresholds on either scale
+    const color = this.score() == null ? C.neutral : tenths >= 7.5 ? C.good : tenths >= 5.5 ? C.warn : C.crit;
     return [
-      { label: 'Overall score', value: v, color, tip: `Overall score\n${v.toFixed(1)} / 10` },
-      { label: 'Remaining', value: Math.max(0, 10 - v), color: C.track, tip: `Remaining\n${Math.max(0, 10 - v).toFixed(1)}` },
+      { label: this.label(), value: v, color, tip: `${this.label()}\n${this.fmt(v)} / ${m}` },
+      { label: 'Remaining', value: Math.max(0, m - v), color: C.track, tip: `Remaining\n${this.fmt(Math.max(0, m - v))}` },
     ];
   });
 }

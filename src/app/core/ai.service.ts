@@ -1,7 +1,9 @@
 import { HttpClient } from '@angular/common/http';
-import { Injectable, inject, signal, type Signal, type WritableSignal } from '@angular/core';
+import { Injectable, effect, inject, signal, untracked, type Signal, type WritableSignal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { API_BASE, errorMessage } from './api.service';
+import { AuthService } from './auth.service';
+import type { FollowUpAnswer } from './models';
 
 /**
  * Claude AI (idealoopai/ai-service), reached only through this app's backend (/api/ai/...).
@@ -9,8 +11,42 @@ import { API_BASE, errorMessage } from './api.service';
  * submitter view (no overall priority, band or recommendation; other ideas as title/department/status).
  */
 
-export type AgentName = 'duplicate' | 'evaluation' | 'feasibility' | 'cost' | 'improvement' | 'priority';
-export type RunStatus = 'queued' | 'running' | 'completed' | 'failed';
+export type AgentName = 'triage' | 'duplicate' | 'evaluation' | 'feasibility' | 'cost' | 'improvement' | 'priority';
+/** skipped: not run for this review (stopped early on a vague idea, or the overlap check was re-used). */
+export type RunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'skipped';
+/** needs_clarification: the review stopped after Triage because the idea is too vague to assess. */
+export type ReviewStatus = 'queued' | 'running' | 'completed' | 'failed' | 'needs_clarification';
+
+export interface TriageQuestion {
+  id: string;
+  text: string;
+  area: 'scope' | 'metrics' | 'cost' | 'risk' | 'stakeholders' | 'clarity';
+}
+
+export interface TriageResult {
+  suggested_title: string;
+  problem: string;
+  solution: string;
+  beneficiaries: string;
+  success_metric: string;
+  cost_hints: string;
+  idea_type: string;
+  tags: Record<string, string[]>;
+  completeness: 'low' | 'medium' | 'high';
+  clarity_score: number;
+  missing: string[];
+  questions: TriageQuestion[];
+}
+
+/** Criterion keys used by score changes, in display order. */
+export const CRITERIA: Array<{ key: string; name: string }> = [
+  { key: 'business_impact', name: 'Business impact' },
+  { key: 'strategic_alignment', name: 'Strategic alignment' },
+  { key: 'feasibility', name: 'Feasibility' },
+  { key: 'cost_effectiveness', name: 'Cost effectiveness' },
+  { key: 'innovation', name: 'Innovation' },
+  { key: 'clarity', name: 'Clarity' },
+];
 
 export interface CriterionScore {
   score: number;
@@ -72,6 +108,7 @@ export interface CostResult {
 }
 
 export interface ImprovementResult {
+  implementation_plan?: string[];
   needs_clarification: boolean;
   clarifying_questions: string[];
   mvp_scope: string;
@@ -106,8 +143,18 @@ export interface AiReview {
   id?: string; // full view
   review_id?: string; // submitter view
   idea_id?: string;
-  status: RunStatus;
+  status: ReviewStatus;
+  kind?: 'full' | 'update';
+  created_at?: string;
   model?: string;
+  /** full view: the reviewers' one score (R2) */
+  scores?: ReviewScores;
+  /** full view: review metadata */
+  meta?: { score_changes?: Record<string, [number, number]>; answers_seen?: Record<string, string>; previous_review_id?: string | null };
+  /** submitter view: the same two fields inline */
+  score_changes?: Record<string, [number, number]>;
+  answers_seen?: Record<string, string>;
+  triage?: TriageResult | { status: RunStatus };
   agents?: Partial<Record<AgentName, AgentRun>>; // full view
   // submitter view: results inline, keyed by agent
   duplicate?: DuplicateResult | { status: RunStatus };
@@ -116,6 +163,61 @@ export interface AiReview {
   cost?: CostResult | { status: RunStatus };
   improvement?: ImprovementResult | { status: RunStatus };
 }
+
+/** The AI's questions as a conversation with the author. */
+export interface ClarifyMessage {
+  role: 'ai' | 'user';
+  text: string;
+  at: string;
+  saved?: string[];
+}
+
+export interface Conversation {
+  reviewId: string | null;
+  reviewStatus: string | null;
+  questions: TriageQuestion[];
+  answered: Record<string, string>;
+  done: boolean;
+  messages: ClarifyMessage[];
+}
+
+/** R2: the reviewers' one score, computed in code from the Assess scores (full view only). */
+export interface ReviewScores {
+  state: 'scored' | 'pending' | 'needs_clarification' | 'failed' | 'none';
+  priority_score?: number;
+  priority_band?: 'P1' | 'P2' | 'P3' | 'P4';
+  breakdown?: Array<{ criterion: string; score: number; weight: number; weighted_points: number }>;
+  average?: number;
+}
+
+/** One row of GET /ai/scores: an idea's reviewer score, AI recommendation and closest similar idea. */
+export interface IdeaScore {
+  state: ReviewScores['state'] | 'own';
+  priorityScore?: number | null;
+  priorityBand?: ReviewScores['priority_band'] | null;
+  average?: number | null;
+  recommendation?: 'approved' | 'needs_revision' | 'parked' | null;
+  topMatch?: { ideaId: string; similarity: number | null; relation: string | null } | null;
+}
+
+/** The text a reviewer sees for an idea's score, e.g. "68 · P2", "Needs clarification". */
+export function scoreText(s: IdeaScore | undefined): string {
+  switch (s?.state) {
+    case 'scored':
+      return `${Math.round(s.priorityScore ?? 0)} · ${s.priorityBand}`;
+    case 'needs_clarification':
+      return 'Needs clarification';
+    case 'pending':
+      return 'Scoring…';
+    case 'own':
+      return 'Your idea';
+    default:
+      return 'No score yet';
+  }
+}
+
+/** Sort key: the priority score, or -1 when there is none (those sort last). */
+export const scoreValue = (s: IdeaScore | undefined) => (s?.state === 'scored' ? (s.priorityScore ?? -1) : -1);
 
 export interface ReviewEnvelope {
   view: 'full' | 'submitter';
@@ -165,11 +267,22 @@ export function agentOf<T>(env: ReviewEnvelope | null | undefined, name: AgentNa
   return 'status' in v && Object.keys(v).length === 1 ? { status: v['status'] as RunStatus, result: null } : { status: 'completed', result: v as T };
 }
 
+/** Score changes against the previous review, and the answers the latest review read (either view). */
+export function reviewMeta(env: ReviewEnvelope | null | undefined): { scoreChanges: Record<string, [number, number]>; answersSeen: Record<string, string> } {
+  const r = env?.review;
+  return {
+    scoreChanges: r?.meta?.score_changes ?? r?.score_changes ?? {},
+    answersSeen: r?.meta?.answers_seen ?? r?.answers_seen ?? {},
+  };
+}
+
 /** "under_review" / "Under Review" -> "Under Review". */
 export const statusLabel = (s: string | undefined) =>
   (s ?? '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
 const POLL_MS = 3000;
+/** How long to keep polling for the deferred priority step (reviewers), in polls. */
+const PRIORITY_POLLS = 40;
 
 @Injectable({ providedIn: 'root' })
 export class AiService {
@@ -182,6 +295,51 @@ export class AiService {
   private readonly reviews = new Map<string, WritableSignal<ReviewEnvelope | null>>();
   private readonly errors = new Map<string, WritableSignal<string>>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly priorityPolls = new Map<string, number>();
+  private readonly auth = inject(AuthService);
+  /** R2: every idea's reviewer score, loaded with loadScores() (reviewers in Review mode only). */
+  readonly scores = signal<Record<string, IdeaScore>>({});
+  private scoresLoadedAt = 0;
+
+  constructor() {
+    // A reviewer account switching mode sees a different view of the same review (full or submitter):
+    // drop what is cached so every page loads the view for the new mode.
+    const auth = this.auth;
+    let last = untracked(auth.mode);
+    effect(() => {
+      const mode = auth.mode();
+      if (mode === last) return;
+      last = mode;
+      untracked(() => this.forget());
+    });
+  }
+
+  /** Clears every cached review and stops polling; pages load again through watch(). */
+  private forget(): void {
+    for (const t of this.timers.values()) clearTimeout(t);
+    this.timers.clear();
+    this.priorityPolls.clear();
+    for (const r of this.reviews.values()) r.set(null);
+    for (const e of this.errors.values()) e.set('');
+    this.scores.set({});
+    this.scoresLoadedAt = 0;
+  }
+
+  /** R2: loads every idea's reviewer score in one call. Reused for 15 s unless forced. Reviewers only. */
+  async loadScores(force = false): Promise<void> {
+    if (!this.auth.isReviewer() || (!force && Date.now() - this.scoresLoadedAt < 15_000)) return;
+    this.scoresLoadedAt = Date.now();
+    try {
+      this.scores.set(await firstValueFrom(this.http.get<Record<string, IdeaScore>>(`${this.base}/scores`)));
+    } catch {
+      this.scoresLoadedAt = 0; // try again next time; pages show "No score yet" meanwhile
+    }
+  }
+
+  /** Whether the AI service is reachable, and which model reviews ideas (for the Submit page notice). */
+  status(): Promise<{ enabled: boolean; ok: boolean; model?: string }> {
+    return firstValueFrom(this.http.get<{ enabled: boolean; ok: boolean; model?: string }>(`${this.base}/status`));
+  }
 
   async checkStatus(): Promise<boolean> {
     try {
@@ -209,11 +367,28 @@ export class AiService {
       const env = await firstValueFrom(this.http.get<ReviewEnvelope>(`${this.base}/ideas/${ideaId}/review`));
       this.slot(this.reviews, ideaId, null).set(env);
       this.slot(this.errors, ideaId, '').set('');
+      this.syncScore(ideaId, env);
       const running = env.review && (env.review.status === 'queued' || env.review.status === 'running');
-      if (running) this.timers.set(ideaId, setTimeout(() => void this.watch(ideaId), POLL_MS));
+      // Reviewers: the priority step runs after the review (C6); keep polling for a while until it lands.
+      const priority = env.view === 'full' && env.review?.status === 'completed' ? env.review.agents?.priority?.status : undefined;
+      const polls = this.priorityPolls.get(ideaId) ?? 0;
+      const waitingForPriority = (priority === 'queued' || priority === 'running') && polls < PRIORITY_POLLS;
+      this.priorityPolls.set(ideaId, waitingForPriority ? polls + 1 : 0);
+      if (running || waitingForPriority) this.timers.set(ideaId, setTimeout(() => void this.watch(ideaId), POLL_MS));
     } catch (e) {
       this.slot(this.errors, ideaId, '').set(errorMessage(e));
     }
+  }
+
+  /** A finished review seen on an idea page updates that idea's queue score, so the two never disagree. */
+  private syncScore(ideaId: string, env: ReviewEnvelope): void {
+    const s = env.view === 'full' ? env.review?.scores : undefined;
+    if (!s || s.state === 'pending' || !this.auth.isReviewer()) return;
+    const old = this.scores()[ideaId];
+    this.scores.update((all) => ({
+      ...all,
+      [ideaId]: { ...old, state: s.state, priorityScore: s.priority_score ?? null, priorityBand: s.priority_band ?? null, average: s.average ?? null },
+    }));
   }
 
   /** Expect a review that the backend starts in the background (submit, reshare, follow-up answer). */
@@ -222,7 +397,7 @@ export class AiService {
     const tick = async () => {
       await this.watch(ideaId);
       const r = this.review(ideaId)();
-      if ((!r?.review || r.review.status === 'completed' || r.review.status === 'failed') && ++n < attempts) {
+      if ((!r?.review || ['completed', 'failed', 'needs_clarification'].includes(r.review.status)) && ++n < attempts) {
         this.timers.set(ideaId, setTimeout(tick, 1500));
       }
     };
@@ -233,11 +408,28 @@ export class AiService {
     clearTimeout(this.timers.get(ideaId));
   }
 
-  /** Resolves to true when nothing changed and the latest review was reused (no new AI run). */
+  /** Author: "Update my review" (the backend picks the kind from the role). Reviewer: "Re-run" (full).
+   * Resolves to true when nothing changed and the latest review was reused (no new AI run). */
   async rerun(ideaId: string): Promise<boolean> {
     const r = await firstValueFrom(this.http.post<{ reviewId: string; reused: boolean }>(`${this.base}/ideas/${ideaId}/review`, {}));
     await this.watch(ideaId);
     return r.reused;
+  }
+
+  /** D1 "Check my idea": Triage only, on the author's draft. */
+  async checkDraft(ideaId: string): Promise<boolean> {
+    const r = await firstValueFrom(this.http.post<{ reused: boolean }>(`${this.base}/ideas/${ideaId}/check`, {}));
+    this.expect(ideaId);
+    return r.reused;
+  }
+
+  conversation(ideaId: string): Promise<Conversation> {
+    return firstValueFrom(this.http.get<Conversation>(`${this.base}/ideas/${ideaId}/clarify`));
+  }
+
+  /** One message to the AI. The idea's answers (with any the AI just saved) come back in `answers`. */
+  sendToConversation(ideaId: string, message: string): Promise<Conversation & { answers: FollowUpAnswer[] }> {
+    return firstValueFrom(this.http.post<Conversation & { answers: FollowUpAnswer[] }>(`${this.base}/ideas/${ideaId}/clarify`, { message }));
   }
 
   similar(title: string, description: string): Promise<SimilarResult> {

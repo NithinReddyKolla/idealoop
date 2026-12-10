@@ -7,7 +7,7 @@ import { C, HEALTH_COLOR, money } from '../../core/format';
 import { descriptionOf, type DateRange, type Reports } from '../../core/models';
 import { AvatarComponent, EmptyComponent, IconComponent, LoadingComponent } from '../../ui/ui';
 import { DonutComponent, HBarsComponent, LegendComponent, LineComponent, PairedRowsComponent, type ChartDatum } from '../../ui/charts';
-import { ideaScore } from '../ideas/idea-parts';
+import { AiService, scoreText } from '../../core/ai.service';
 
 const RANGES: Array<[DateRange, string]> = [
   ['3m', 'Last 3 months'],
@@ -139,6 +139,7 @@ export class ReportsComponent {
   private readonly api = inject(Api);
   private readonly store = inject(IdeaStore);
   private readonly toast = inject(ToastService);
+  private readonly ai = inject(AiService);
 
   protected readonly ranges = RANGES;
   protected readonly range = signal<DateRange>(lastRange);
@@ -189,13 +190,15 @@ export class ReportsComponent {
   }
 
   /** Every shared idea as a CSV file. */
-  protected exportCsv(): void {
+  protected async exportCsv(): Promise<void> {
+    await this.ai.loadScores(); // reviewers: the AI priority; submitters get a blank column
+    const scores = this.ai.scores();
     const ideas = this.store.shared();
-    const head = ['id', 'title', 'department', 'author', 'status', 'score', 'likes', 'comments', 'submitted', 'description'];
+    const head = ['id', 'title', 'department', 'author', 'status', 'priority', 'likes', 'comments', 'submitted', 'description'];
     // Quote every cell; a leading = + - @ is prefixed with ' so spreadsheets do not run it as a formula.
     const cell = (v: unknown) => `"${String(v ?? '').replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`;
     const rows = ideas.map((i) =>
-      [i.id, i.title, i.department, i.submittedBy, i.status, ideaScore(i), i.likedBy.length, i.comments.length, i.submittedAt, descriptionOf(i)].map(cell).join(','),
+      [i.id, i.title, i.department, i.submittedBy, i.status, scores[i.id] ? scoreText(scores[i.id]) : '', i.likedBy.length, i.comments.length, i.submittedAt, descriptionOf(i)].map(cell).join(','),
     );
     const blob = new Blob([[head.join(','), ...rows].join('\n')], { type: 'text/csv' });
     const a = document.createElement('a');
