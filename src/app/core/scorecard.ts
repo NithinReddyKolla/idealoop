@@ -93,12 +93,17 @@ export const QUESTIONS: Record<Exclude<AnswerKind, 'detail'>, string> = {
   strategy: 'Which company priority does this support: productivity, cost, quality or compliance?',
 };
 
-/** The next question the AI follow-up chat should ask, or null when nothing is missing. */
-export function nextQuestion(idea: Idea): Exclude<AnswerKind, 'detail'> | null {
+/** Every follow-up question the AI still needs answered, in the order it asks them. */
+export function openQuestions(idea: Idea): Array<Exclude<AnswerKind, 'detail'>> {
   const card = scorecard(idea, idea.answers.length);
   const asked = idea.answers.map((a) => a.kind);
   const order: Array<Exclude<AnswerKind, 'detail'>> = ['problem', 'impact', 'cost', 'strategy'];
-  return order.find((k) => card.gaps[k] && !asked.includes(k)) ?? null;
+  return order.filter((k) => card.gaps[k] && !asked.includes(k));
+}
+
+/** The next question the AI follow-up chat should ask, or null when nothing is missing. */
+export function nextQuestion(idea: Idea): Exclude<AnswerKind, 'detail'> | null {
+  return openQuestions(idea)[0] ?? null;
 }
 
 export function similarIdeas(idea: Idea, all: Idea[], min = 0.12): SimilarIdea[] {

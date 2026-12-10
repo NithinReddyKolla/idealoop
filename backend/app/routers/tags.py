@@ -4,7 +4,7 @@ Rules:
 * Source "ai" rows are Triage's choice and are replaced every time Triage runs.
 * Source "author"/"reviewer" rows are a person's choice; the AI never touches them. Removing a tag keeps the
   row with Removed=true, so a later Triage run cannot add it back.
-* Proposed tags (status "proposed") are stored but shown to nobody until an admin approves them (later).
+* Proposed tags (status "proposed") are stored but shown to nobody until a reviewer approves them (later).
 """
 import hmac
 import os

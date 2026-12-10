@@ -1,6 +1,6 @@
 """Projects: created by reviewers from one or more ideas, then run by their team.
 
-Everyone can see the portfolio and project pages. Reviewers (and the admin), the owner and team members can update a
+Everyone can see the portfolio and project pages. Reviewers, the owner and team members can update a
 project; whoever a task is assigned to can update that task. Also: My Tasks and the people list used in the forms.
 """
 import json
@@ -74,6 +74,12 @@ def _task(t: ProjectTask) -> TaskOut:
 
 def can_edit(p: Project, user: User) -> bool:
     return user.role in REVIEW_ROLES or p.owner_name.lower() == user.name.lower() or any(m.id == user.id for m in p.members)
+
+
+def visible_to(p: Project, user: User) -> bool:
+    """Reviewers see every project; an employee sees the ones they own, are on, have a task in, or that grew from their idea."""
+    return (can_edit(p, user) or any(t.assignee_id == user.id for t in p.tasks)
+            or any(i.submitted_by_id == user.id for i in p.ideas))
 
 
 def _detail(p: Project, user: User) -> ProjectDetailOut:
@@ -156,13 +162,16 @@ def _reply(s: Session, p: Project, user: User) -> ProjectDetailOut:
 # ---------- projects ----------
 
 @router.get("/projects", response_model=list[ProjectOut])
-def list_projects(s: Session = Depends(get_session), _: User = Depends(current_user)):
-    return [ProjectOut(**_out(p)) for p in _load(s)]
+def list_projects(s: Session = Depends(get_session), user: User = Depends(current_user)):
+    return [ProjectOut(**_out(p)) for p in _load(s) if visible_to(p, user)]
 
 
 @router.get("/projects/{code}", response_model=ProjectDetailOut)
 def get_project(code: str, s: Session = Depends(get_session), user: User = Depends(current_user)):
-    return _detail(_load(s, _get(s, code).id, full=True)[0], user)
+    p = _load(s, _get(s, code).id, full=True)[0]
+    if not visible_to(p, user):
+        raise HTTPException(404, f"Project {code} not found.")
+    return _detail(p, user)
 
 
 @router.post("/projects", response_model=ProjectDetailOut, status_code=201)

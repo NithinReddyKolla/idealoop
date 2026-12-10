@@ -92,7 +92,7 @@ def change_status(s: Session, idea: Idea, to: str, actor: User, message: str, da
 
 
 def notify(s: Session, kind: str, text: str, link: str = "", *, to: User | None = None, reviewers: bool = False) -> None:
-    """A notification for one user (to), for every reviewer and the admin (reviewers=True), or for everyone."""
+    """A notification for one user (to), for every reviewer (reviewers=True), or for everyone."""
     audience = "user" if to is not None else "reviewers" if reviewers else "all"
     s.add(Notification(kind=kind, text=text[:400], link=link[:100], audience=audience, user_id=to.id if to else None))
 

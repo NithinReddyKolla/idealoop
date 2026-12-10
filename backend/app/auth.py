@@ -1,4 +1,4 @@
-"""Login for Submitters, Reviewers and the Admin who manages their accounts, using only the standard library.
+"""Login for Submitters and Reviewers, using only the standard library.
 
 Passwords: PBKDF2-SHA256 with a random salt, stored in Users.PasswordHash.
 Tokens: "<payload>.<signature>", payload = base64url JSON {uid, exp}, signed with HMAC-SHA256 and AUTH_SECRET (.env).
@@ -19,7 +19,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from .db import get_session  # also loads .env
 from .models import Idea, User
 
-ROLES = ("Submitter", "Reviewer", "Admin")
+ROLES = ("Submitter", "Reviewer")
 TOKEN_SECONDS = 12 * 3600
 _ITER = 200_000
 _SECRET = (os.getenv("AUTH_SECRET") or "").encode()
@@ -89,7 +89,7 @@ def current_user(authorization: str | None = Header(default=None), x_acting_as: 
     return user
 
 
-REVIEW_ROLES = ("Reviewer", "Admin")  # the Admin reviews like a reviewer and also manages accounts
+REVIEW_ROLES = ("Reviewer",)
 
 
 def reviewer(user: User = Depends(current_user)) -> User:
@@ -98,13 +98,7 @@ def reviewer(user: User = Depends(current_user)) -> User:
     return user
 
 
-def admin(user: User = Depends(current_user)) -> User:
-    if user.role != "Admin":
-        raise HTTPException(403, "Only the admin can do this.")
-    return user
-
-
 def ensure_owner(user: User, idea: Idea) -> None:
-    """Submitters may change only their own ideas; reviewers and the admin may refine any idea."""
+    """Submitters may change only their own ideas; reviewers may refine any idea."""
     if user.role not in REVIEW_ROLES and idea.submitted_by_id != user.id:
         raise HTTPException(403, f"Only the submitter of {idea.code} or a reviewer can do this.")

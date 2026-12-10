@@ -268,7 +268,7 @@ export function daysRemaining(targetDate: string): number | null {
 export interface Person {
   name: string;
   department: string;
-  role: 'Submitter' | 'Reviewer' | 'Admin';
+  role: 'Submitter' | 'Reviewer';
 }
 
 export type NotificationKind = 'idea' | 'comment' | 'project' | 'risk' | 'system';

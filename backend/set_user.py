@@ -2,7 +2,6 @@ r"""Create a user or reset a password.  Run from the backend folder:
 
     .venv\Scripts\python.exe set_user.py "Name" "password" Reviewer
     .venv\Scripts\python.exe set_user.py "Name" "password"            (Submitter)
-    .venv\Scripts\python.exe set_user.py "Admin" "password" Admin        (the account manager)
 """
 import sys
 

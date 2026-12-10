@@ -2,7 +2,6 @@
 
 * Creates the tables from schema_postgres.sql if they do not exist yet, and applies UPGRADES.
 * Creates the starting accounts named in the environment, if they do not exist yet:
-    ADMIN_PASSWORD      -> user "Admin"     (Admin)
     REVIEWER_PASSWORD   -> user "Reviewer"  (Reviewer)
     SUBMITTER_PASSWORD  -> user "Submitter" (Submitter)
   An account that already exists is never changed, so a password changed later is kept.
@@ -20,8 +19,7 @@ from .models import User
 
 log = logging.getLogger("uvicorn.error")
 
-STARTING_ACCOUNTS = (("Admin", "Admin", "ADMIN_PASSWORD"),
-                     ("Reviewer", "Reviewer", "REVIEWER_PASSWORD"),
+STARTING_ACCOUNTS = (("Reviewer", "Reviewer", "REVIEWER_PASSWORD"),
                      ("Submitter", "Submitter", "SUBMITTER_PASSWORD"))
 
 

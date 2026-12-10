@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from .db import get_session
 from .setup import init_database
-from .routers import admin, ai, auth, delivery, ideas, insights, notifications, profile, projects, review, tags
+from .routers import ai, auth, delivery, ideas, insights, notifications, profile, projects, review, tags
 
 # ---------- the AI service, mounted in this process (AI_EMBEDDED=true) ----------
 # It stays a separate FastAPI app (idealoop/ai-service, package idealoop_ai) and is still called over HTTP
@@ -56,7 +56,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (auth.router, profile.router, admin.router, ideas.router, review.router, delivery.router, projects.router,
+for r in (auth.router, profile.router, ideas.router, review.router, delivery.router, projects.router,
           notifications.router, insights.router, ai.router, tags.router):
     app.include_router(r, prefix="/api")
 

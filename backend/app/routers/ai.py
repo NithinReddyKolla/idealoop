@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from .. import ai_client as ai
 from .. import services as svc
-from ..auth import REVIEW_ROLES, admin, current_user, ensure_owner, reviewer
+from ..auth import REVIEW_ROLES, current_user, ensure_owner, reviewer
 from ..db import get_session
 from ..models import Idea, IdeaAnswer, User, utcnow
 from ..schemas import AnswerOut, Camel
@@ -66,7 +66,7 @@ LIMIT_MESSAGES = {
 
 
 def _count_use(s: Session, user: User, action: Literal["check", "update", "clarify"]) -> None:
-    """Per-user daily limit for submitters (A6). Reviewers and the admin are not limited."""
+    """Per-user daily limit for submitters (A6). Reviewers are not limited."""
     if user.role in REVIEW_ROLES:
         return
     used = s.execute(text(
@@ -142,6 +142,17 @@ def scores(s: Session = Depends(get_session), user: User = Depends(reviewer)):
             "topMatch": {"ideaId": top["idea_id"], "similarity": top.get("similarity"), "relation": top.get("relation")} if top else None,
         }
     return out
+
+
+@router.get("/my-scores")
+def my_scores(s: Session = Depends(get_session), user: User = Depends(current_user)):
+    """The caller's own ideas: the AI review state and the plain average of the criterion scores, as on the idea
+    page. Never the priority score, band or recommendation (submitters do not see those)."""
+    mine = set(s.scalars(select(Idea.code).where(Idea.submitted_by_id == user.id)))
+    if not mine:
+        return {}
+    return {code: {"state": q["state"], "average": q.get("average")}
+            for code, q in ai.call("GET", "/scores").items() if code in mine}
 
 
 @router.post("/ideas/{code}/review", status_code=202)
@@ -262,16 +273,16 @@ def assistant(body: AssistantIn, s: Session = Depends(get_session), user: User =
     }
 
 
-# ---------- usage (admin) ----------
+# ---------- usage (reviewers) ----------
 
 @router.get("/reviews/{review_id}/usage")
-def review_usage(review_id: str, _: User = Depends(admin)):
+def review_usage(review_id: str, _: User = Depends(reviewer)):
     """Model calls, tokens, cost and time of one review (A3)."""
     return ai.call("GET", f"/reviews/{review_id}/usage")
 
 
 @router.get("/ideas/{code}/usage")
-def idea_usage(code: str, s: Session = Depends(get_session), user: User = Depends(admin)):
+def idea_usage(code: str, s: Session = Depends(get_session), user: User = Depends(reviewer)):
     """Usage of the latest review of an idea."""
     idea = _readable(s, code, user)
     latest = ai.call("GET", f"/ideas/{idea.code}/reviews/latest")

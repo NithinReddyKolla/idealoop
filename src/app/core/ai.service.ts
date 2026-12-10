@@ -336,6 +336,17 @@ export class AiService {
     }
   }
 
+  /** The signed-in user's own ideas: AI review state and plain average (no priority). For the dashboard's My ideas. */
+  readonly myScores = signal<Record<string, { state: IdeaScore['state']; average: number | null }>>({});
+
+  async loadMyScores(): Promise<void> {
+    try {
+      this.myScores.set(await firstValueFrom(this.http.get<Record<string, { state: IdeaScore['state']; average: number | null }>>(`${this.base}/my-scores`)));
+    } catch {
+      /* the column shows "—" until the next load */
+    }
+  }
+
   /** Whether the AI service is reachable, and which model reviews ideas (for the Submit page notice). */
   status(): Promise<{ enabled: boolean; ok: boolean; model?: string }> {
     return firstValueFrom(this.http.get<{ enabled: boolean; ok: boolean; model?: string }>(`${this.base}/status`));

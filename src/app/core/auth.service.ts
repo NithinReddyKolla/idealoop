@@ -4,7 +4,7 @@ import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { API_BASE } from './api.service';
 
-export type UserRole = 'Submitter' | 'Reviewer' | 'Admin';
+export type UserRole = 'Submitter' | 'Reviewer';
 /** What a reviewer account is doing right now: reviewing, or submitting and tracking their own ideas. */
 export type WorkMode = 'review' | 'submit';
 export interface SessionUser {
@@ -30,7 +30,8 @@ function readMode(): WorkMode {
 function readSession(): Session | null {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Session | null;
-    return s?.token && s.user?.name ? s : null;
+    // A session saved for a role that no longer exists (the old Admin) is dropped, so the user signs in again.
+    return s?.token && s.user?.name && (s.user.role === 'Submitter' || s.user.role === 'Reviewer') ? s : null;
   } catch {
     return null;
   }
@@ -45,8 +46,8 @@ export class AuthService {
 
   readonly user = computed(() => this.session()?.user ?? null);
   readonly token = computed(() => this.session()?.token ?? '');
-  /** The account may review (Reviewer or Admin role), whichever mode it is in. Use for permissions and the mode switch. */
-  readonly canReview = computed(() => this.user()?.role === 'Reviewer' || this.user()?.role === 'Admin');
+  /** The account may review (Reviewer role), whichever mode it is in. Use for permissions and the mode switch. */
+  readonly canReview = computed(() => this.user()?.role === 'Reviewer');
   /** Reviewer accounts work in one mode at a time; submitter accounts are always in 'submit'. */
   private readonly chosenMode = signal<WorkMode>(readMode());
   readonly mode = computed<WorkMode>(() => (this.canReview() ? this.chosenMode() : 'submit'));
@@ -56,28 +57,10 @@ export class AuthService {
   readonly isSubmitter = computed(() => !this.isReviewer());
   /** A reviewer account in My ideas mode: the API is asked to treat it as a submitter (X-Acting-As). */
   readonly actingAsSubmitter = computed(() => this.canReview() && this.mode() === 'submit');
-  /** The admin role; account pages show in Review mode only. */
-  readonly isAdmin = computed(() => this.user()?.role === 'Admin');
 
-  /** Logs in. With `allowed`, an account of another type is refused (the login page has one tab per type). */
-  async login(name: string, password: string, allowed?: UserRole[], refusal = 'This account cannot sign in here.'): Promise<void> {
-    const s = await firstValueFrom(this.http.post<Session>(`${API_BASE}/auth/login`, { name, password }));
-    if (allowed && !allowed.includes(s.user.role)) throw new Error(refusal);
-    this.save(s);
-  }
-
-  /** Whether the login page offers the Quick Demo buttons (set on the server with DEMO_LOGINS). */
-  async demoAvailable(): Promise<boolean> {
-    try {
-      return (await firstValueFrom(this.http.get<{ enabled: boolean }>(`${API_BASE}/auth/demo`))).enabled;
-    } catch {
-      return false;
-    }
-  }
-
-  /** Quick Demo: signs in to the demo Reviewer or Submitter account without a password. */
-  async demoLogin(role: 'Reviewer' | 'Submitter'): Promise<void> {
-    this.save(await firstValueFrom(this.http.post<Session>(`${API_BASE}/auth/demo`, { role })));
+  /** Signs in any account type; the role in the reply decides which sections the app shows. */
+  async login(name: string, password: string): Promise<void> {
+    this.save(await firstValueFrom(this.http.post<Session>(`${API_BASE}/auth/login`, { name, password })));
   }
 
   /** Switches a reviewer account between Review mode and My ideas mode (no effect for submitter accounts). */

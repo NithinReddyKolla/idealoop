@@ -19,15 +19,14 @@ interface NavItem {
 
 const NAV: NavItem[] = [
   { path: '/dashboard', label: 'Dashboard', icon: 'home' },
-  { path: '/ideas', label: 'Ideas', icon: 'bulb' },
+  { path: '/ideas', label: 'Ideas', icon: 'bulb', reviewer: true },
   { path: '/review', label: 'Reviews', icon: 'clipboard', reviewer: true },
   { path: '/projects', label: 'Projects', icon: 'folder' },
-  { path: '/tasks', label: 'My Tasks', icon: 'check_square' },
-  { path: '/reports', label: 'Reports', icon: 'chart' },
-  { path: '/settings', label: 'Settings', icon: 'settings' },
+  { path: '/tasks', label: 'My Tasks', icon: 'check_square', reviewer: true },
+  { path: '/reports', label: 'Reports', icon: 'chart', reviewer: true },
 ];
 
-/** Signed-in layout: navy sidebar, top bar (search, notifications, profile), page outlet and the AI assistant. */
+/** Signed-in layout: navy sidebar, top bar (notifications, profile), page outlet and the AI assistant. */
 @Component({
   selector: 'app-shell',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -36,6 +35,7 @@ const NAV: NavItem[] = [
     <div class="shell">
       <aside class="sidebar" [class.open]="menuOpen()">
         <a class="brand" routerLink="/dashboard" style="color: inherit; text-decoration: none"><span class="brand-mark"><svg icon="bulb"></svg></span>IdeaSphere</a>
+        <a class="btn primary block mb-16" routerLink="/ideas/new" (click)="menuOpen.set(false)"><svg icon="plus"></svg> Submit Idea</a>
         @if (auth.canReview()) {
           <div class="mode-switch" role="radiogroup" aria-label="Work mode">
             <button type="button" role="radio" [class.active]="auth.mode() === 'review'" [attr.aria-checked]="auth.mode() === 'review'" (click)="switchMode('review')"><svg icon="clipboard" class="sm"></svg> Reviewing</button>
@@ -54,14 +54,8 @@ const NAV: NavItem[] = [
               }
             </a>
           }
-          @if (auth.isAdmin() && auth.isReviewer()) {
-            <div class="nav-label">User accounts</div>
-            <a routerLink="/admin/reviewers" routerLinkActive="active" (click)="menuOpen.set(false)"><svg icon="shield"></svg><span>Reviewers</span></a>
-            <a routerLink="/admin/submitters" routerLinkActive="active" (click)="menuOpen.set(false)"><svg icon="users"></svg><span>Submitters</span></a>
-          }
         </nav>
         <div class="sidebar-foot">
-          <a class="btn primary block mb-12" routerLink="/ideas/new" (click)="menuOpen.set(false)"><svg icon="plus"></svg> Submit Idea</a>
           <div class="me-card" role="button" tabindex="0" aria-haspopup="menu" (click)="toggleMe($event)" (keydown.enter)="toggleMe($event)">
             <span [avatar]="name()"></span>
             <div class="grow">
@@ -71,7 +65,6 @@ const NAV: NavItem[] = [
             <svg icon="chevron_down" class="sm"></svg>
             @if (meOpen()) {
               <div class="me-menu" role="menu" (click)="$event.stopPropagation()">
-                <button type="button" role="menuitem" (click)="go('/settings')"><svg icon="user" class="sm"></svg> Profile & settings</button>
                 <button type="button" role="menuitem" (click)="go('/notifications')"><svg icon="bell" class="sm"></svg> Notifications</button>
                 <button type="button" role="menuitem" (click)="auth.logout()"><svg icon="logout" class="sm"></svg> Sign out</button>
               </div>
@@ -83,31 +76,6 @@ const NAV: NavItem[] = [
       <div class="main">
         <header class="topbar">
           <button type="button" class="icon-btn menu-btn" aria-label="Menu" (click)="menuOpen.set(!menuOpen())"><svg icon="menu"></svg></button>
-          <div class="search" (click)="$event.stopPropagation()">
-            <svg icon="search"></svg>
-            <input placeholder="Search ideas, projects, people…" autocomplete="off" aria-label="Search" [value]="q()"
-                   (input)="q.set($any($event.target).value); searchOpen.set(true)" (focus)="searchOpen.set(true)"
-                   (keydown.escape)="closeSearch($any($event.target))" (keydown.enter)="openFirst($any($event.target))" />
-            @if (searchOpen() && q().trim()) {
-              <div class="search-results">
-                @if (!results().ideas.length && !results().projects.length) {
-                  <div class="muted small" style="padding: 12px">No results for “{{ q().trim() }}”.</div>
-                }
-                @if (results().ideas.length) {
-                  <div class="grp">Ideas</div>
-                  @for (i of results().ideas; track i.id) {
-                    <a [routerLink]="['/ideas', i.id]" (click)="closeSearch()"><svg icon="bulb" class="sm"></svg><span class="grow truncate">{{ i.title }}</span><span class="xs muted">{{ i.id }}</span></a>
-                  }
-                }
-                @if (results().projects.length) {
-                  <div class="grp">Projects</div>
-                  @for (p of results().projects; track p.id) {
-                    <a [routerLink]="['/projects', p.id]" (click)="closeSearch()"><svg icon="folder" class="sm"></svg><span class="grow truncate">{{ p.name }}</span><span class="xs muted">{{ p.id }}</span></a>
-                  }
-                }
-              </div>
-            }
-          </div>
           <div class="topbar-actions">
             <div style="position: relative" (click)="$event.stopPropagation()">
               <button type="button" class="icon-btn" aria-label="Notifications" (click)="toggleBell()">
@@ -130,9 +98,9 @@ const NAV: NavItem[] = [
                 </div>
               }
             </div>
-            <a routerLink="/settings" class="row" style="gap: 8px; color: inherit; text-decoration: none">
+            <div class="row" style="gap: 8px">
               <span [avatar]="name()"></span><span class="bold small truncate" style="max-width: 140px">{{ firstName() }}</span>
-            </a>
+            </div>
           </div>
         </header>
         <main class="content">
@@ -164,34 +132,18 @@ export class ShellComponent {
   protected readonly name = computed(() => this.auth.user()?.name ?? '');
   protected readonly firstName = computed(() => this.name().split(' ')[0]);
   protected readonly roleLabel = computed(() => {
-    const role = ({ Admin: 'Admin / Reviewer', Reviewer: 'Reviewer', Submitter: 'Employee' })[this.auth.user()?.role ?? 'Submitter'];
+    const role = ({ Reviewer: 'Reviewer', Submitter: 'Employee' })[this.auth.user()?.role ?? 'Submitter'];
     return this.auth.actingAsSubmitter() ? `${role} · My ideas` : role;
   });
 
   protected readonly menuOpen = signal(false);
   protected readonly meOpen = signal(false);
   protected readonly bellOpen = signal(false);
-  protected readonly searchOpen = signal(false);
   protected readonly assistantOpen = signal(false);
-  protected readonly q = signal('');
   /** IDEA-001 when an idea page is open (the assistant talks about it). */
   protected readonly currentIdea = signal<string | null>(null);
   /** On /review/IDEA-…: the page has its own inline assistant. */
   protected readonly inWorkspace = signal(false);
-
-  protected readonly results = computed(() => {
-    const q = this.q().trim().toLowerCase();
-    if (!q) return { ideas: [], projects: [] };
-    const ideas = this.store
-      .ideas()
-      .filter((i) => [i.id, i.title, i.department, i.submittedBy].some((x) => x.toLowerCase().includes(q)))
-      .slice(0, 6);
-    const projects = this.store
-      .projects()
-      .filter((p) => [p.id, p.name, p.owner, ...p.team].some((x) => x.toLowerCase().includes(q)))
-      .slice(0, 5);
-    return { ideas, projects };
-  });
 
   constructor() {
     this.router.events
@@ -222,7 +174,6 @@ export class ShellComponent {
 
   protected async toggleBell(): Promise<void> {
     this.meOpen.set(false);
-    this.searchOpen.set(false);
     if (this.bellOpen()) return this.bellOpen.set(false);
     this.bellOpen.set(true);
     await this.notes.refresh();
@@ -231,26 +182,11 @@ export class ShellComponent {
   protected closePopups(): void {
     this.meOpen.set(false);
     this.bellOpen.set(false);
-    this.searchOpen.set(false);
   }
 
   protected go(path: string): void {
     this.meOpen.set(false);
     this.router.navigateByUrl(path);
-  }
-
-  protected closeSearch(input?: HTMLInputElement): void {
-    this.q.set('');
-    this.searchOpen.set(false);
-    input?.blur();
-  }
-
-  protected openFirst(input: HTMLInputElement): void {
-    const r = this.results();
-    const target = r.ideas[0] ? ['/ideas', r.ideas[0].id] : r.projects[0] ? ['/projects', r.projects[0].id] : null;
-    if (!target) return;
-    this.closeSearch(input);
-    this.router.navigate(target);
   }
 
   protected async readAll(): Promise<void> {

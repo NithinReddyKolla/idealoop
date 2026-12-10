@@ -79,7 +79,7 @@ const AUTOSAVE_MS = 2500;
             }
           </span>
           <div class="row">
-            <a class="btn" routerLink="/ideas">Cancel</a>
+            <a class="btn" routerLink="/dashboard">Cancel</a>
             <button type="submit" class="btn primary" [disabled]="busy()"><svg icon="send"></svg> Submit</button>
           </div>
         </div>
@@ -326,6 +326,7 @@ export class SubmitIdeaComponent implements OnDestroy {
     this.submitted = true;
     this.ai.expect(id); // the backend has started the full AI review; the Library card shows "Reviewing…"
     this.toast.show(`Idea ${id} submitted: the AI review is running.`, { label: 'View', url: `/ideas/${id}` });
-    void this.router.navigate(['/ideas'], { queryParams: { new: id } }); // D3 / team change: back to the Idea Library
+    // D3: to the dashboard's My ideas list (the Idea Library is for reviewers), with the "What happens next" note.
+    void this.router.navigate(['/dashboard'], { queryParams: { new: id } });
   }
 }
