@@ -40,11 +40,31 @@ if AI_EMBEDDED:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_database()
+    _monthly_impact_reminders()
     if ai_app is not None:
         await ai_main.startup()  # Starlette does not run a mounted app's own lifespan
     yield
     if ai_app is not None:
         await ai_main.shutdown()
+
+
+def _monthly_impact_reminders() -> None:
+    """D10: on the 1st of the month, ask implementation owners for last month's figures (each once)."""
+    from datetime import date
+
+    if date.today().day != 1:
+        return
+    from . import services as svc
+    from .db import SessionLocal
+    from .routers.delivery import last_month
+
+    try:
+        with SessionLocal() as s:
+            svc.remind_impact(s, last_month())
+    except Exception:  # a reminder must never stop the server from starting
+        import logging
+
+        logging.getLogger("uvicorn.error").exception("Impact reminders failed")
 
 
 app = FastAPI(title="IdeaSphere API", version="2.0.0", lifespan=lifespan)

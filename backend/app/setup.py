@@ -98,7 +98,7 @@ REPEATABLE_PART = "-- Everything from here on is also run"
 
 # Raise this whenever schema_postgres.sql or UPGRADES change: a database below it is upgraded on the next start.
 # (Upgrades take table locks, so they run only when needed, not on every start.)
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6  # 6: ImpactReadings (D10)
 
 
 def _schema() -> str:

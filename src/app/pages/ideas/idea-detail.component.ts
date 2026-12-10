@@ -1,13 +1,16 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { AiService } from '../../core/ai.service';
 import { AuthService } from '../../core/auth.service';
 import { IdeaStore } from '../../core/idea-store.service';
 import { ToastService } from '../../core/toast.service';
 import { formatDateTime } from '../../core/date';
 import { deptIcon, deptTone } from '../../core/format';
 import { descriptionOf } from '../../core/models';
-import { AvatarComponent, EmptyComponent, IconComponent, LoadingComponent, PillComponent } from '../../ui/ui';
-import { AiEvaluationComponent, AiImprovementsComponent, AiQuestionsComponent, AiSimilarComponent } from './ai-review';
+import { AvatarComponent, ConfirmService, EmptyComponent, IconComponent, LoadingComponent, PillComponent } from '../../ui/ui';
+import { AiEvaluationComponent, AiImprovementsComponent, AiQuestionsComponent, AiSimilarComponent, reviewQuestions } from './ai-review';
+import { ImpactCheckinComponent } from './impact-checkin';
+import { JourneyComponent, type AiState } from './journey';
 import { CommentsComponent, EDITABLE, EditIdeaComponent, IdeaTagsComponent, TimelineComponent } from './idea-parts';
 
 /** One idea: details, AI follow-up, discussion, AI evaluation, similar ideas, projects and timeline. */
@@ -29,6 +32,8 @@ import { CommentsComponent, EDITABLE, EditIdeaComponent, IdeaTagsComponent, Time
     CommentsComponent,
     EditIdeaComponent,
     IdeaTagsComponent,
+    JourneyComponent,
+    ImpactCheckinComponent,
   ],
   template: `
     <a class="crumb" [routerLink]="reviewer() ? '/ideas' : '/dashboard'"><svg icon="arrow_left" class="sm"></svg> {{ reviewer() ? 'Back to ideas' : 'Back to dashboard' }}</a>
@@ -52,11 +57,14 @@ import { CommentsComponent, EDITABLE, EditIdeaComponent, IdeaTagsComponent, Time
               <span>{{ i.id }}</span>
             </div>
             <div class="mt-8"><app-idea-tags [idea]="i" [canEdit]="canEdit()" /></div>
+            @if (mine() && i.status !== 'Draft') {
+              <div class="mt-12"><app-journey [idea]="i" [ai]="aiState()" /></div>
+            }
           </div>
         </div>
         <div class="row wrap">
-          @if (i.status !== 'Draft') {
-            <button type="button" class="btn" [class.primary]="liked()" (click)="store.like(i.id)"><svg icon="thumbs_up"></svg> <span>{{ i.likedBy.length }}</span> Support</button>
+          @if (canWithdraw()) {
+            <button type="button" class="btn ghost" [disabled]="busy()" (click)="withdraw()"><svg icon="x"></svg> Withdraw</button>
           }
           @if (canEdit()) {
             <button type="button" class="btn" (click)="editing.set(true)"><svg icon="edit"></svg> Adjust & reshare</button>
@@ -70,7 +78,16 @@ import { CommentsComponent, EDITABLE, EditIdeaComponent, IdeaTagsComponent, Time
       @if (i.mergedInto) {
         <div class="callout warn mb-16"><svg icon="merge"></svg><span>This idea was merged into <a [routerLink]="['/ideas', i.mergedInto]"><b>{{ i.mergedInto }}</b></a>.</span></div>
       }
-      @if (decided() && i.decisionRationale) {
+      @if (nextStep(); as n) {
+        <div class="callout mb-16 next-step" [class.warn]="n.tone === 'warn'" [class.info]="n.tone === 'info'" [class.good]="n.tone === 'good'">
+          <svg [icon]="n.icon"></svg>
+          <div class="grow"><b>{{ n.title }}</b>@if (n.text) {<div class="small mt-4">{{ n.text }}</div>}</div>
+          @if (n.action; as a) {
+            <button type="button" class="btn sm primary" (click)="a.run()">{{ a.label }}</button>
+          }
+        </div>
+      }
+      @if (decided() && i.decisionRationale && !(mine() && i.status === 'Needs Revision')) {
         <div class="callout mb-16" [class.good]="i.status === 'Approved'" [class.warn]="i.status === 'Needs Revision'" [class.bad]="i.status === 'Rejected' || i.status === 'Parked'">
           <svg [icon]="i.status === 'Approved' ? 'check_circle' : 'info'"></svg>
           <div>
@@ -103,7 +120,7 @@ import { CommentsComponent, EDITABLE, EditIdeaComponent, IdeaTagsComponent, Time
           </div>
 
           @if (canSeeAi() && i.status !== 'Draft') {
-            <div class="card">
+            <div class="card" id="ai-questions">
               <app-ai-questions [idea]="i" [canAnswer]="mine() && canEdit()" />
             </div>
           }
@@ -153,6 +170,9 @@ import { CommentsComponent, EDITABLE, EditIdeaComponent, IdeaTagsComponent, Time
               <div class="small muted">The AI review is shared with the author and the review committee.</div>
             </div>
           }
+          @if (i.status === 'Approved' && i.implementation && (isOwner() || reviewer())) {
+            <div class="card" id="impact"><app-impact-checkin [idea]="i" /></div>
+          }
           @if (projects().length) {
             <div class="card">
               <div class="card-head"><h3>Linked projects</h3></div>
@@ -189,8 +209,13 @@ export class IdeaDetailComponent {
   protected readonly idea = computed(() => this.store.byId(this.ideaId()));
   protected readonly reviewer = this.auth.isReviewer;
   protected readonly mine = computed(() => !!this.idea() && this.store.isMine(this.idea()!));
-  protected readonly liked = computed(() => this.idea()?.likedBy.includes(this.auth.user()?.name ?? '') ?? false);
-  protected readonly canEdit = computed(() => !!this.idea() && (this.mine() || this.reviewer()) && EDITABLE.includes(this.idea()!.status));
+  protected readonly canEdit = computed(() => {
+    const i = this.idea();
+    if (!i) return false;
+    if (this.reviewer()) return EDITABLE.includes(i.status);
+    // D2: the author edits until a reviewer starts the review.
+    return this.mine() && ['Draft', 'Submitted', 'Needs Revision'].includes(i.status);
+  });
   protected readonly canSubmitReview = computed(() => this.mine() && ['Draft', 'Submitted', 'Needs Revision'].includes(this.idea()!.status));
   protected readonly decided = computed(() => ['Approved', 'Rejected', 'Parked', 'Needs Revision'].includes(this.idea()?.status ?? ''));
   protected readonly description = computed(() => descriptionOf(this.idea()!));
@@ -203,6 +228,60 @@ export class IdeaDetailComponent {
 
   protected readonly editing = signal(false);
   protected readonly busy = signal(false);
+  private readonly ai = inject(AiService);
+  private readonly confirm = inject(ConfirmService);
+  /** D7: the author may withdraw while the idea is with the committee or waiting for their changes. */
+  protected readonly canWithdraw = computed(() => this.mine() && ['Submitted', 'Under Review', 'Needs Revision'].includes(this.idea()!.status));
+  protected readonly isOwner = computed(() => this.idea()?.implementation?.owner.toLowerCase() === (this.auth.user()?.name ?? '').toLowerCase());
+  /** Questions from the latest review the author has not answered yet. */
+  private readonly openQuestions = computed(() => {
+    const answered = new Set((this.idea()?.answers ?? []).map((a) => a.questionId).filter(Boolean));
+    return reviewQuestions(this.ai.review(this.ideaId())()).filter((q) => !answered.has(q.id));
+  });
+  /** D5: what the AI is doing, for the journey bar. */
+  protected readonly aiState = computed<AiState>(() => {
+    const st = this.ai.review(this.ideaId())()?.review?.status;
+    if (!st) return null;
+    if (st === 'queued' || st === 'running') return 'running';
+    return st === 'needs_clarification' && this.openQuestions().length ? 'needs_answers' : 'done';
+  });
+  /** D6: the one next step for the author. */
+  protected readonly nextStep = computed(() => {
+    const i = this.idea();
+    if (!i || !this.mine() || i.status === 'Draft') return null;
+    const scroll = (id: string) => () => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const n = this.openQuestions().length;
+    if (i.status === 'Needs Revision') {
+      return { tone: 'warn', icon: 'refresh', title: 'The committee asked for changes', text: i.decisionRationale || '',
+               action: { label: 'Revise', run: () => this.editing.set(true) } };
+    }
+    if ((i.status === 'Submitted' || i.status === 'Under Review') && this.aiState() === 'needs_answers') {
+      return { tone: 'warn', icon: 'message', title: `Answer ${n} question${n === 1 ? '' : 's'} from the AI`,
+               text: 'Your idea is too short to assess yet. A few answers get it a full review.', action: { label: 'Answer', run: scroll('ai-questions') } };
+    }
+    if (i.status === 'Submitted' || i.status === 'Under Review') {
+      return { tone: 'info', icon: 'clock', title: 'Waiting for the committee',
+               text: n ? `You'll be notified when they decide. You can still answer ${n} optional question${n === 1 ? '' : 's'} to strengthen it.` : "You'll be notified when they decide.",
+               action: null };
+    }
+    if (i.status === 'Approved' && this.isOwner()) {
+      const last = new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1);
+      const period = `${last.getFullYear()}-${String(last.getMonth() + 1).padStart(2, '0')}`;
+      if (!(i.implementation?.readings ?? []).some((r) => r.period === period)) {
+        return { tone: 'good', icon: 'trophy', title: `Report ${last.toLocaleString('en-US', { month: 'long' })}'s impact`,
+                 text: 'How much time did it save? It turns into the rupees shown on your home page.', action: { label: 'Report', run: scroll('impact') } };
+      }
+    }
+    return null;
+  });
+
+  protected async withdraw(): Promise<void> {
+    if (!(await this.confirm.ask('Withdraw this idea?', 'It goes on hold with the reason "Withdrawn by author". A reviewer can reopen it later.', 'Withdraw'))) return;
+    this.busy.set(true);
+    const ok = await this.store.withdraw(this.idea()!.id);
+    this.busy.set(false);
+    if (ok) this.toast.show('Idea withdrawn.');
+  }
 
   protected async toFinalReview(): Promise<void> {
     this.busy.set(true);

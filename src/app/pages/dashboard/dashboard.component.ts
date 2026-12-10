@@ -1,6 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AiService, scoreText } from '../../core/ai.service';
+import { AssistantComponent } from '../../layout/assistant.component';
+import { JourneyComponent, inr, type AiState } from '../ideas/journey';
 import { Api } from '../../core/api.service';
 import { AuthService } from '../../core/auth.service';
 import { IdeaStore } from '../../core/idea-store.service';
@@ -48,7 +50,7 @@ function activityLook(t: string): [string, string] {
 @Component({
   selector: 'app-dashboard',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, IconComponent, AvatarComponent, PillComponent, EmptyComponent, LoadingComponent, DonutComponent, LegendComponent],
+  imports: [RouterLink, IconComponent, AvatarComponent, PillComponent, EmptyComponent, LoadingComponent, DonutComponent, LegendComponent, AssistantComponent, JourneyComponent],
   template: `
     <div class="page-head">
       <div>
@@ -61,6 +63,11 @@ function activityLook(t: string): [string, string] {
         }
       </select>
     </div>
+
+    @if (reviewer()) {
+      <!-- R6: ask anything about the portfolio; counts come from a tool, not the model -->
+      <div class="mb-16"><app-assistant [embedded]="true" [ideaId]="null" /></div>
+    }
 
     @if (error()) {
       <div class="card"><app-empty icon="alert" [text]="error()"><button type="button" class="btn mt-12" (click)="load()">Try again</button></app-empty></div>
@@ -148,6 +155,22 @@ function activityLook(t: string): [string, string] {
           </div>
         </div>
       } @else {
+        <!-- D8: the submitter's home -->
+        <div class="card mt-20 home-summary">
+          <div class="row wrap between gap-8">
+            <div><b>Hi {{ firstName() }},</b> {{ summary() }}</div>
+            <a class="btn primary sm" routerLink="/ideas/new"><svg icon="plus" class="sm"></svg> Submit an idea</a>
+          </div>
+          @if (needsYou().length) {
+            <div class="section-title mt-16">Needs you</div>
+            @for (n of needsYou(); track n.idea.id) {
+              <div class="row between needs-row">
+                <span class="small"><b>{{ n.idea.title }}</b> <span class="muted">· {{ n.text }}</span></span>
+                <a class="btn sm" [routerLink]="['/ideas', n.idea.id]">{{ n.action }}</a>
+              </div>
+            }
+          }
+        </div>
         @if (justSubmitted() && !hideNext()) {
           <div class="callout info mt-20 next-steps">
             <svg icon="info" class="sm"></svg>
@@ -175,6 +198,7 @@ function activityLook(t: string): [string, string] {
                     <tr class="click" [routerLink]="['/ideas', i.id]">
                       <td>
                         <div class="bold truncate" style="max-width: 420px">{{ i.title }}</div>
+                        @if (i.status !== 'Draft') { <div class="mt-4"><app-journey [idea]="i" [ai]="aiOf(i)" [compact]="true" /></div> }
                         <div class="xs muted">{{ i.id }} · {{ i.department }}
                           @if (i.status === 'Needs Revision') { · <span style="color: var(--warn-ink); font-weight: 600">Action needed: update and reshare</span> }
                           @if (i.status === 'Draft') { · <span style="color: var(--primary); font-weight: 600">Not shared yet</span> }
@@ -203,6 +227,18 @@ function activityLook(t: string): [string, string] {
             <div style="padding: 0 20px 20px">
               <app-empty icon="bulb" [text]="store.mine().length ? 'No ideas with this status.' : 'You have not submitted any ideas yet. Use Submit Idea in the menu to share your first one.'" />
             </div>
+          }
+        </div>
+        <!-- D8: Company wins (title, department and impact only) -->
+        <div class="card mt-20">
+          <div class="card-head"><h3 class="row gap-6"><svg icon="trophy"></svg> Company wins</h3><span class="xs muted">{{ winsLine() }}</span></div>
+          @for (w of wins(); track w.idea.id) {
+            <div class="row between needs-row small">
+              <span><b>{{ w.idea.title }}</b> <span class="muted">· {{ w.idea.department }}</span></span>
+              <span class="muted">{{ w.text }}</span>
+            </div>
+          } @empty {
+            <div class="small muted">Approved ideas from across the company show up here.</div>
           }
         </div>
       }
@@ -270,6 +306,64 @@ export class DashboardComponent {
       untracked(() => void this.ai.loadMyScores());
     });
   }
+
+  /** D5: the AI state of an own idea for its journey bar (from the my-scores list, or the live review). */
+  protected aiOf(i: Idea): AiState {
+    const live = this.ai.review(i.id)()?.review?.status;
+    if (live === 'queued' || live === 'running') return 'running';
+    const s = this.ai.myScores()[i.id]?.state ?? (live === 'needs_clarification' ? 'needs_clarification' : undefined);
+    if (s === 'needs_clarification') return 'needs_answers';
+    if (s === 'pending' || (i.id === this.justSubmitted() && !s)) return 'running';
+    return s ? 'done' : null;
+  }
+
+  /** D8: one line, the money first when something is delivered. */
+  protected readonly summary = computed(() => {
+    const mine = this.store.mine().filter((i) => i.status !== 'Draft');
+    const delivered = mine.map((i) => i.implementation?.impact).filter((x): x is NonNullable<typeof x> => !!x);
+    if (delivered.length) {
+      const latest = delivered.map((x) => x.period).sort().at(-1)!;
+      const total = delivered.filter((x) => x.period === latest).reduce((s, x) => s + x.inr, 0);
+      const month = new Date(+latest.slice(0, 4), +latest.slice(5) - 1, 1).toLocaleString('en-US', { month: 'long' });
+      return `your ideas saved ≈ ${inr(total)} in ${month}.`;
+    }
+    const withCommittee = mine.filter((i) => i.status === 'Submitted' || i.status === 'Under Review').length;
+    return mine.length ? `${mine.length} idea${mine.length === 1 ? '' : 's'} · ${withCommittee} with the committee.` : 'got an idea? It takes 60 seconds.';
+  });
+
+  /** D8: what is waiting on the author: AI questions, requested changes, drafts. */
+  protected readonly needsYou = computed(() => {
+    const scores = this.ai.myScores();
+    const out: Array<{ idea: Idea; text: string; action: string }> = [];
+    for (const i of this.store.mine()) {
+      if (i.status === 'Needs Revision') out.push({ idea: i, text: 'the committee asked for changes', action: 'Revise' });
+      else if (i.status === 'Draft') out.push({ idea: i, text: 'draft, not shared yet', action: 'Continue' });
+      else if ((i.status === 'Submitted' || i.status === 'Under Review') && scores[i.id]?.state === 'needs_clarification')
+        out.push({ idea: i, text: 'the AI has questions for you', action: 'Answer' });
+    }
+    return out;
+  });
+
+  /** D8: approved ideas across the company, most rupees first (title, department, impact only). */
+  protected readonly wins = computed(() =>
+    this.store
+      .shared()
+      .filter((i) => i.status === 'Approved')
+      .map((i) => {
+        const im = i.implementation?.impact;
+        const done = i.implementation?.milestones.filter((m) => m.done).length ?? 0;
+        return { idea: i, inr: im?.totalInr ?? 0, text: im ? `${inr(im.totalInr)} saved so far` : i.implementation ? `In delivery · ${done}/${i.implementation.milestones.length}` : 'Approved' };
+      })
+      .sort((a, b) => b.inr - a.inr)
+      .slice(0, 5),
+  );
+  protected readonly winsLine = computed(() => {
+    const q = new Date();
+    const start = new Date(q.getFullYear(), Math.floor(q.getMonth() / 3) * 3, 1).toISOString().slice(0, 10);
+    const approved = this.store.shared().filter((i) => i.status === 'Approved' && (i.stageSince ?? '') >= start).length;
+    const saved = this.store.shared().reduce((s, i) => s + (i.implementation?.impact?.totalInr ?? 0), 0);
+    return `Employee ideas this quarter: ${approved} approved · ${inr(saved)} saved`;
+  });
 
   /** Reviewers: "68 · P2" from the one reviewer score (R2). */
   protected prio(id: string): string {

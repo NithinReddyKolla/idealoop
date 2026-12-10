@@ -9,7 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from ..auth import current_user, ensure_owner, reviewer
+from ..auth import REVIEW_ROLES, current_user, ensure_owner, reviewer
 from ..db import get_session
 from ..models import Comment, Idea, IdeaAnswer, IdeaEvent, IdeaLike, IdeaRelation, User, utcnow
 from ..schemas import AnswerCreate, EvaluationIn, IdeaCreate, IdeaOut, IdeaRevise, LikeOut, RelationCreate
@@ -85,6 +85,8 @@ def submit_idea(body: IdeaCreate, background: BackgroundTasks, s: Session = Depe
 
 
 EDITABLE = ("Draft", "Submitted", "Needs Revision", "Under Review", "Parked")
+# D2: the author can edit until a reviewer starts the review (Under Review); reviewers can refine later too.
+AUTHOR_EDITABLE = ("Draft", "Submitted", "Needs Revision")
 
 
 @router.put("/{code}", response_model=list[IdeaOut])
@@ -96,6 +98,8 @@ def revise_idea(code: str, body: IdeaRevise, background: BackgroundTasks, s: Ses
     ensure_owner(user, idea)
     if idea.status not in EDITABLE:
         raise HTTPException(409, f"{idea.code} is {idea.status} and can no longer be edited.")
+    if user.role not in REVIEW_ROLES and idea.status not in AUTHOR_EDITABLE:
+        raise HTTPException(409, f"{idea.code} is with the committee now, so it can no longer be edited.")
     edits = s.scalar(select(func.count()).select_from(IdeaEvent).where(
         IdeaEvent.idea_id == idea.id, IdeaEvent.event_type == "Edited")) or 0
     if idea.status != "Draft" and not body.solution.strip():
@@ -229,3 +233,20 @@ def merge_into(code: str, body: RelationCreate, s: Session = Depends(get_session
     if idea.submitted_by_id != user.id:
         svc.notify(s, "idea", f"Your idea '{idea.title}' was merged into {other.code}.", f"/ideas/{idea.code}", to=idea.submitter)
     return svc.respond(s, idea, other)
+
+
+WITHDRAWABLE = ("Submitted", "Under Review", "Needs Revision")
+
+
+@router.post("/{code}/withdraw", response_model=list[IdeaOut])
+def withdraw(code: str, s: Session = Depends(get_session), user: User = Depends(current_user)):
+    """D7: only the author, and only while the idea is with the committee or waiting for their changes."""
+    idea = _readable(s, code, user)
+    if idea.submitted_by_id != user.id:
+        raise HTTPException(403, "Only the author can withdraw an idea.")
+    if idea.status not in WITHDRAWABLE:
+        raise HTTPException(409, f"{idea.code} cannot be withdrawn while it is {idea.status}.")
+    svc.change_status(s, idea, "Parked", user, "Withdrawn by author", data={"reason": "Withdrawn by author"})
+    idea.decision_rationale = "Withdrawn by author"
+    svc.notify(s, "idea", f"'{idea.title}' was withdrawn by its author.", f"/review/{idea.code}", reviewers=True)
+    return svc.respond(s, idea)

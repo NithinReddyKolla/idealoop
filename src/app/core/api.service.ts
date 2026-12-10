@@ -138,6 +138,14 @@ export class Api {
   comment(id: string, text: string): Observable<Idea[]> {
     return this.http.post<Idea[]>(`${this.base}/ideas/${id}/comments`, { text });
   }
+  /** D7: the author withdraws the idea (it becomes Parked, "Withdrawn by author"). */
+  withdraw(id: string): Observable<Idea[]> {
+    return this.http.post<Idea[]>(`${this.base}/ideas/${id}/withdraw`, {});
+  }
+  /** D10: one month's impact figures. */
+  reportImpact(id: string, body: { period: string; values: Array<{ metricId: number; value: number }>; note: string }): Observable<Idea[]> {
+    return this.http.post<Idea[]>(`${this.base}/ideas/${id}/impact`, body);
+  }
   startReview(id: string): Observable<Idea[]> {
     return this.http.post<Idea[]>(`${this.base}/ideas/${id}/start-review`, {});
   }

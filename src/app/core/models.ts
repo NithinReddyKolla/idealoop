@@ -45,6 +45,15 @@ export interface Metric {
   name: string;
   planned: number;
   actual: number;
+  /** "hours" metrics are worth money (D10); counts are not. */
+  unit?: string;
+}
+
+/** D10: one month's value of one metric. */
+export interface ImpactReading {
+  metricId: number;
+  period: string; // YYYY-MM
+  value: number;
 }
 
 export type ImpactPeriod = 'Demo month' | 'Q1 Pilot' | 'Full Rollout';
@@ -60,6 +69,9 @@ export interface Implementation {
   period: ImpactPeriod;
   milestones: Milestone[];
   metrics: Metric[];
+  readings?: ImpactReading[];
+  /** D10: the latest reported month, its hours and rupees, and the rupees of every month so far. */
+  impact?: { period: string; hours: number; inr: number; totalInr: number } | null;
 }
 
 export type TagFacet = 'type' | 'priority' | 'topic' | 'tech' | 'beneficiary';

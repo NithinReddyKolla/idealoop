@@ -192,6 +192,19 @@ class ImpactMetric(Base):
     updated_at: Mapped[datetime] = mapped_column("UpdatedAt", DateTime, default=utcnow, onupdate=utcnow)
 
 
+class ImpactReading(Base):
+    """D10: one month's value of one impact metric, reported by the implementation owner or a reviewer."""
+    __tablename__ = "ImpactReadings"
+
+    id: Mapped[int] = mapped_column("Id", Integer, primary_key=True)
+    metric_id: Mapped[int] = mapped_column("MetricId", ForeignKey("ImpactMetrics.Id"))
+    period: Mapped[str] = mapped_column("Period", String(7))
+    value: Mapped[Decimal] = mapped_column("Value", Numeric(12, 2))
+    note: Mapped[str] = mapped_column("Note", Unicode(500), default="")
+    reported_by_id: Mapped[int] = mapped_column("ReportedBy", ForeignKey("Users.Id"))
+    created_at: Mapped[datetime] = mapped_column("CreatedAt", DateTime, default=utcnow)
+
+
 class Tag(Base):
     __tablename__ = "Tags"
 

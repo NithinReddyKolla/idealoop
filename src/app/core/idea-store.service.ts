@@ -238,6 +238,14 @@ export class IdeaStore {
   }
 
   /** Moves the idea to Under Review: the author submits it for final review, or a reviewer starts the review. */
+  async withdraw(id: string): Promise<boolean> {
+    return !!(await this.send(this.api.withdraw(id)));
+  }
+
+  async reportImpact(id: string, body: { period: string; values: Array<{ metricId: number; value: number }>; note: string }): Promise<boolean> {
+    return !!(await this.send(this.api.reportImpact(id, body)));
+  }
+
   async startReview(id: string): Promise<boolean> {
     return !!(await this.send(this.api.startReview(id)));
   }

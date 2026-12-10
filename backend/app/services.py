@@ -1,5 +1,6 @@
 """Business rules shared by the routers: status workflow, timeline, users, and Idea serialization."""
 import json
+import os
 from datetime import date, datetime, timezone
 from typing import Any
 
@@ -8,11 +9,12 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from .models import (
-    Comment, Idea, IdeaEvaluation, IdeaEvent, IdeaLike, IdeaRelation, IdeaTag, Implementation, Milestone, Notification,
-    User, utcnow,
+    Comment, ImpactMetric, ImpactReading, Idea, IdeaEvaluation, IdeaEvent, IdeaLike, IdeaRelation, IdeaTag, Implementation,
+    Milestone, Notification, User, utcnow,
 )
 from .schemas import (
-    ActivityOut, AnswerOut, CommentOut, EvaluationIn, IdeaOut, ImplementationOut, MetricOut, MilestoneOut, TagOut,
+    ActivityOut, AnswerOut, CommentOut, EvaluationIn, IdeaOut, ImpactOut, ImplementationOut, MetricOut, MilestoneOut,
+    ReadingOut, TagOut,
 )
 
 SYSTEM = "System"
@@ -269,6 +271,12 @@ def serialize(s: Session, ideas: list[Idea]) -> list[IdeaOut]:
     other_ids = {o for lst in links.values() for o in lst} | {i.merged_into_id for i in ideas if i.merged_into_id}
     codes = dict(s.execute(select(Idea.id, Idea.code).where(Idea.id.in_(other_ids))).all()) if other_ids else {}
 
+    metric_ids = [m.id for i in ideas if i.implementation for m in i.implementation.metrics]
+    readings: dict[int, list[ImpactReading]] = {}
+    if metric_ids:
+        for r in s.scalars(select(ImpactReading).where(ImpactReading.metric_id.in_(metric_ids)).order_by(ImpactReading.period)):
+            readings.setdefault(r.metric_id, []).append(r)
+
     out: list[IdeaOut] = []
     for i in ideas:
         impl = i.implementation
@@ -290,13 +298,54 @@ def serialize(s: Session, ideas: list[Idea]) -> list[IdeaOut]:
             implementation=ImplementationOut(
                 owner=impl.owner.name, status=impl.status, resources=impl.resources, duration=impl.duration, period=impl.period,
                 milestones=[MilestoneOut(id=m.id, name=m.name, due=m.due_date.isoformat(), done=m.is_done) for m in impl.milestones],
-                metrics=[MetricOut(id=m.id, name=m.name, planned=float(m.planned_value), actual=float(m.actual_value)) for m in impl.metrics],
+                metrics=[MetricOut(id=m.id, name=m.name, planned=float(m.planned_value), actual=float(m.actual_value),
+                                   unit=m.unit or "") for m in impl.metrics],
+                readings=[ReadingOut(metric_id=r.metric_id, period=r.period, value=float(r.value))
+                          for m in impl.metrics for r in readings.get(m.id, [])],
+                impact=impact_of(impl.metrics, readings),
             ) if impl else None,
             tags=[TagOut(slug=t.tag.slug, label=t.tag.label, facet=t.tag.facet, source=t.source)
                   for t in sorted(i.tags, key=lambda t: (FACET_ORDER.get(t.tag.facet, 9), t.tag.label))
                   if not t.removed and t.tag.status == "active"],
         ))
     return out
+
+
+IMPACT_INR_PER_HOUR = float(os.getenv("IMPACT_INR_PER_HOUR", "3000"))  # Rs 1.2 lakh per person-week / 40 hours
+
+
+def impact_of(metrics: list[ImpactMetric], readings: dict[int, list["ImpactReading"]]) -> ImpactOut | None:
+    """D10: the latest reported month (hours and rupees) and the rupees of every month so far. Only metrics measured
+    in hours are worth money; counts (teams onboarded) are shown, not converted."""
+    hourly = [m for m in metrics if (m.unit or "").lower().startswith("hour")]
+    all_r = [r for m in metrics for r in readings.get(m.id, [])]
+    if not all_r:
+        return None
+    latest = max(r.period for r in all_r)
+    hours_latest = sum(float(r.value) for m in hourly for r in readings.get(m.id, []) if r.period == latest)
+    hours_total = sum(float(r.value) for m in hourly for r in readings.get(m.id, []))
+    return ImpactOut(period=latest, hours=hours_latest, inr=round(hours_latest * IMPACT_INR_PER_HOUR),
+                     total_inr=round(hours_total * IMPACT_INR_PER_HOUR))
+
+
+def remind_impact(s: Session, period: str) -> int:
+    """D10: ask each implementation owner for the month's figures, once per owner, idea and month. Returns how many
+    reminders were sent. Run on the 1st of the month (backend start) and on demand (POST /impact/remind)."""
+    sent = 0
+    month = datetime.strptime(period, "%Y-%m").strftime("%B %Y")
+    for impl in s.scalars(select(Implementation).where(Implementation.status != "Not started")):
+        metric_ids = [m.id for m in impl.metrics]
+        if not metric_ids or s.scalar(select(ImpactReading.id).where(ImpactReading.metric_id.in_(metric_ids),
+                                                                     ImpactReading.period == period).limit(1)):
+            continue
+        idea = s.get(Idea, impl.idea_id)
+        text_ = f"How much did '{idea.title}' save in {month}? Add this month's figures."
+        if s.scalar(select(Notification.id).where(Notification.user_id == impl.owner_id, Notification.text == text_).limit(1)):
+            continue
+        notify(s, "project", text_, f"/ideas/{idea.code}", to=impl.owner)
+        sent += 1
+    s.commit()
+    return sent
 
 
 def respond(s: Session, *ideas: Idea) -> list[IdeaOut]:

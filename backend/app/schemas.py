@@ -54,6 +54,21 @@ class MetricOut(Camel):
     name: str
     planned: float
     actual: float
+    unit: str = ""
+
+
+class ReadingOut(Camel):
+    metric_id: int
+    period: str  # YYYY-MM
+    value: float
+
+
+class ImpactOut(Camel):
+    """D10: the latest month's figures and the money they are worth (hours x IMPACT_INR_PER_HOUR)."""
+    period: str
+    hours: float
+    inr: float
+    total_inr: float  # every month reported so far
 
 
 class ImplementationOut(Camel):
@@ -64,6 +79,20 @@ class ImplementationOut(Camel):
     period: str
     milestones: list[MilestoneOut]
     metrics: list[MetricOut]
+    readings: list[ReadingOut] = []
+    impact: ImpactOut | None = None
+
+
+class ImpactValueIn(Camel):
+    metric_id: int
+    value: float = Field(ge=0, le=1_000_000)
+
+
+class ImpactCheckIn(Camel):
+    """D10: one number per metric for one month, plus an optional note."""
+    period: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    values: list[ImpactValueIn] = Field(min_length=1, max_length=10)
+    note: str = Field(default="", max_length=500)
 
 
 class TagOut(Camel):
