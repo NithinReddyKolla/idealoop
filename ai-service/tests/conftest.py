@@ -56,6 +56,9 @@ def _fresh_config(monkeypatch):
     get_settings.cache_clear()
     router.reload_config()
     runner._prices.cache_clear()
+    from idealoop_ai import overlap
+
+    monkeypatch.setattr(overlap, "_index", overlap.OverlapIndex())  # no index state shared between tests
     yield
     get_settings.cache_clear()
     router.reload_config()
@@ -64,9 +67,10 @@ def _fresh_config(monkeypatch):
 class FakeModels:
     """Replaces runner._invoke. `script` maps provider -> list of behaviours: 'ok' | 'invalid' | 'timeout' | 'error'."""
 
-    def __init__(self, script: dict[str, list[str]] | None = None, default: str = "ok"):
+    def __init__(self, script: dict[str, list[str]] | None = None, default: str = "ok", fields: dict | None = None):
         self.script = {k: list(v) for k, v in (script or {}).items()}
         self.default = default
+        self.fields = fields or {}  # field values to set on any schema that has them (e.g. Triage's checks)
         self.calls: list[tuple[str, str]] = []  # (model key, prompt)
 
     async def __call__(self, spec, system, prompt, schema):
@@ -79,14 +83,19 @@ class FakeModels:
             await asyncio.sleep(spec.timeout_s + 1)
         if behaviour == "error":
             raise ConnectionError(f"{spec.provider} is not reachable")
-        content = "{not json" if behaviour == "invalid" else fake_instance(schema)
+        content = "{not json"
+        if behaviour != "invalid":
+            content = fake_instance(schema)
+            for name, val in self.fields.items():
+                if name in type(content).model_fields:
+                    setattr(content, name, val(schema) if callable(val) else val)
         return runner._Reply(content=content, input_tokens=1000, output_tokens=200, cached_tokens=800)
 
 
 @pytest.fixture
 def fake_models(monkeypatch):
-    def install(script=None, default="ok"):
-        fake = FakeModels(script, default)
+    def install(script=None, default="ok", fields=None):
+        fake = FakeModels(script, default, fields)
         monkeypatch.setattr(runner, "_invoke", fake)
         return fake
 

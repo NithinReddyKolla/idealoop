@@ -13,8 +13,11 @@ import yaml
 from idealoop_ai.config import SERVICE_DIR
 
 FACETS = ("type", "priority", "topic", "tech", "beneficiary")
+# The facets Triage picks from (POC: at most 4 tags per idea). Tech and beneficiary tags stay in the list for
+# people to add by hand.
+AI_FACETS = ("type", "priority", "topic")
 # How many tags Triage may pick per facet: (min, max).
-LIMITS = {"type": (1, 1), "priority": (1, 2), "topic": (1, 3), "tech": (0, 3), "beneficiary": (1, 2)}
+LIMITS = {"type": (1, 1), "priority": (1, 1), "topic": (1, 2), "tech": (0, 0), "beneficiary": (0, 0)}
 SENSITIVE_TAG = "compliance-privacy"
 
 _YAML_CANDIDATES = (
@@ -68,7 +71,7 @@ def prompt_section() -> str:
     if not tags():
         return ""
     lines = ["<tag_list>"]
-    for f in FACETS:
+    for f in AI_FACETS:
         lo, hi = LIMITS[f]
         count = f"exactly {lo}" if lo == hi else f"{lo}-{hi}"
         lines.append(f"{f} (pick {count}): " + ", ".join(f"{t['slug']} ({t['label']})" for t in by_facet()[f]))

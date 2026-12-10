@@ -32,6 +32,14 @@ class IdeaInput(BaseModel):
     expected_impact: str = ""
 
 
+class IdeaAnswer(BaseModel):
+    """The author's answer to one of the AI's questions (C8). question_id ties it to the review that asked."""
+
+    question_id: Optional[str] = None
+    question: str
+    answer: str
+
+
 class Idea(IdeaInput):
     id: str
     status: IdeaStatus = "submitted"
@@ -39,6 +47,7 @@ class Idea(IdeaInput):
     owner_id: Optional[str] = Field(default=None, description="Implementation owner, set once approved.")
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
+    answers: list[IdeaAnswer] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -77,7 +86,10 @@ class DuplicateJudgement(BaseModel):
 class DuplicateMatch(DuplicateMatchJudgement):
     title: str
     department: str
-    similarity: float = Field(description="Cosine similarity of the embeddings, 0-1.")
+    similarity: float = Field(description="Pair score 0-1 (C5: 0.75 x problem similarity + 0.25 x tag overlap).")
+    problem_similarity: Optional[float] = None
+    solution_similarity: Optional[float] = None
+    tag_overlap: Optional[float] = None
 
 
 class DuplicateResult(BaseModel):
@@ -152,6 +164,7 @@ class SuccessMetric(BaseModel):
 
 
 class ImprovementResult(BaseModel):
+    implementation_plan: list[str] = Field(default_factory=list)
     needs_clarification: bool = Field(description="True if the idea is too vague to evaluate with confidence.")
     clarifying_questions: list[str]
     mvp_scope: str = Field(description="The smallest version worth building first, in 2-3 sentences.")
@@ -163,14 +176,63 @@ class ImprovementResult(BaseModel):
     refined_expected_impact: str
 
 
+# --- Assess agent (C3): replaces evaluation + feasibility + cost in one call ---
+
+class AssessCriterion(BaseModel):
+    score: int = Field(description="Integer 0-10.")
+    rationale: str = Field(description="At most 15 words.")
+
+
+class AssessResult(BaseModel):
+    business_impact: AssessCriterion
+    strategic_alignment: AssessCriterion
+    feasibility: AssessCriterion
+    cost_effectiveness: AssessCriterion = Field(description="10 = cheap and quick, 0 = very expensive and slow.")
+    innovation: AssessCriterion
+    clarity: AssessCriterion
+    aligned_priorities: list[str] = Field(description="Names of the company priorities it supports; may be empty.")
+    risks: list[Risk] = Field(description="At most 2.")
+    effort_size: Literal["S", "M", "L", "XL"] = Field(description="S <2 person-weeks, M 2-6, L 6-16, XL >16.")
+    person_weeks_low: float
+    person_weeks_high: float
+    cost_inr_lakh_low: float
+    cost_inr_lakh_high: float
+    recurring_cost: str = Field(description='Ongoing licence, cloud or upkeep costs; "none" if none.')
+    verdict: str = Field(description='One plain sentence, e.g. "Strong impact and alignment; cost unclear."')
+
+
+ASSESS_CRITERIA: tuple[str, ...] = (
+    "business_impact", "strategic_alignment", "feasibility", "cost_effectiveness", "innovation", "clarity",
+)
+
+
+# --- Improve agent (C4) ---
+
+class ImproveSuggestion(BaseModel):
+    area: Literal["scope", "risk", "metrics", "edge_case", "stakeholders", "clarity", "merge"]
+    suggestion: str = Field(description="A concrete, actionable change.")
+    why: str
+
+
+class ImproveMetric(BaseModel):
+    metric: str
+    baseline: str = Field(description='Current value, or "unknown".')
+    target: str
+
+
+class ImproveResult(BaseModel):
+    suggestions: list[ImproveSuggestion] = Field(description="Exactly 2 review points.")
+    implementation_plan: list[str] = Field(description="Exactly 2 short steps to build the first version.")
+
+
 # --- Decision (priority) agent ---
 
 class DecisionJudgement(BaseModel):
     recommended_status: Literal["approved", "needs_revision", "parked"]
     recommended_action: Literal["proceed", "merge_with_existing", "clarify_and_resubmit", "route_elsewhere", "park"]
     merge_with_idea_ids: list[str]
-    decision_rationale: str = Field(description="Three or four sentences tying the scores and findings together.")
-    next_steps: list[str]
+    decision_rationale: str = Field(description="Two sentences tying the scores and findings together.")
+    next_steps: list[str] = Field(description="At most 3.")
     confidence: Literal["low", "medium", "high"]
 
 
@@ -297,9 +359,20 @@ class DraftCheckResult(BaseModel):
 # Review records
 # ---------------------------------------------------------------------------
 
-AgentName = Literal["duplicate", "evaluation", "feasibility", "cost", "improvement", "priority"]
-REVIEW_AGENTS: tuple[str, ...] = ("triage", "duplicate", "evaluation", "feasibility", "cost", "improvement", "priority")
-RunStatus = Literal["queued", "running", "completed", "failed"]
+# The agents that run (C1-C6), and the legacy result keys the reviewer screens read. Legacy keys are
+# filled from the new agents' results (assess -> evaluation/feasibility/cost, improve -> improvement,
+# overlap -> duplicate), so those screens keep working unchanged.
+PIPELINE_RUNS: tuple[str, ...] = ("triage", "assess", "improve", "overlap", "priority")
+MIRRORS: dict[str, tuple[str, ...]] = {
+    "assess": ("evaluation", "feasibility", "cost"),
+    "improve": ("improvement",),
+    "overlap": ("duplicate",),
+}
+REVIEW_AGENTS: tuple[str, ...] = PIPELINE_RUNS + tuple(m for ms in MIRRORS.values() for m in ms)
+# skipped: not run for this review (stopped early on a vague idea, or overlap reused on an update).
+RunStatus = Literal["queued", "running", "completed", "failed", "skipped"]
+# needs_clarification: stopped after Triage because the idea is too vague to assess (C2).
+ReviewStatus = Literal["queued", "running", "completed", "failed", "needs_clarification"]
 
 
 class AgentRun(BaseModel):
@@ -316,14 +389,17 @@ class AgentRun(BaseModel):
 class Review(BaseModel):
     id: str
     idea_id: str
-    status: RunStatus = "queued"
+    status: ReviewStatus = "queued"
     agents: dict[str, AgentRun]
     created_at: datetime = Field(default_factory=utcnow)
     finished_at: Optional[datetime] = None
     model: str = ""
     # Hash of idea text + answers + models + prompt versions: an identical request reuses this review (A4).
     input_hash: Optional[str] = None
-    kind: str = "full"  # full | update | priority
+    kind: str = "full"  # full | update
+    # previous_review_id, text_hash (idea text without answers), answers_seen {question_id: answer},
+    # score_changes {criterion: [before, after]} against the previous assessed review (C8).
+    meta: dict[str, Any] = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -334,7 +410,7 @@ class Review(BaseModel):
 class ReviewAccepted(BaseModel):
     review_id: str
     idea_id: str
-    status: RunStatus
+    status: ReviewStatus
     reused: bool = False  # True when nothing changed and the latest completed review was returned (A4)
 
 

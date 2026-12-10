@@ -41,13 +41,28 @@ class Settings(BaseSettings):
     enable_refusal_fallback: bool = True
 
     # --- Embeddings ---
-    embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    # bge-small-en-v1.5: 384 dimensions like MiniLM, noticeably better at short technical text (C5).
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
     duplicate_top_k: int = 5
-    # Ideas below this cosine similarity are not sent to the duplicate judge.
+    # Legacy agents only (reviewer second opinion): ideas below this similarity are not judged.
     duplicate_min_similarity: float = 0.30
-    # Pre-submit check flags "likely duplicate" at or above this. On the sample data, MiniLM puts the
-    # staging-booking cluster (IDEA-001/002/003) at 0.45-0.51 and everything else at or below 0.40.
-    draft_likely_duplicate_similarity: float = 0.45
+
+    # --- Overlap detection (C5). Tuned on the 8 sample ideas with scripts/tune_overlap.py. ---
+    # pair score = 0.75 x problem similarity + 0.25 x topic-tag Jaccard
+    overlap_problem_weight: float = 0.75
+    # "problem similar" when the pair score reaches this; "solution similar" when the solution vectors do.
+    # Samples, cloud Triage: the staging trio scores 0.69-0.74, every other pair <= 0.51.
+    # Samples, local qwen3:4b Triage: the trio scores 0.56-0.69, every other pair <= 0.52 (thin margin).
+    overlap_problem_high: float = 0.55
+    overlap_solution_high: float = 0.80
+    overlap_max_candidates: int = 5
+    # Live Submit-page check (whole text, no model call) flags a likely duplicate at or above this.
+    # Samples: unrelated pairs reach 0.69 on whole text; the staging probe scores 0.80 against IDEA-002.
+    draft_likely_duplicate_similarity: float = 0.75
+    # Ideas shown at all by the live check.
+    draft_min_similarity: float = 0.70
+    # The in-memory index re-reads the app's ideas in the background when older than this.
+    overlap_index_ttl_s: int = 300
 
     # --- Priority weights (must sum to 1.0) ---
     weight_business_impact: float = 0.30

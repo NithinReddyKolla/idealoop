@@ -35,7 +35,8 @@ from idealoop_ai.models import (
     ReviewerChatRequest,
     SubmitterChatRequest,
 )
-from idealoop_ai.pipeline import start_review
+from idealoop_ai.pipeline import start_priority, start_review
+from idealoop_ai.scoring import queue_entry, review_scores
 from idealoop_ai.store import get_store, seed_sample_ideas
 from idealoop_ai.store.base import Store
 from idealoop_ai.visibility import submitter_review_view
@@ -49,6 +50,9 @@ async def startup() -> None:
     warm_up()
     store = get_store()
     await store.init()
+    interrupted = await store.fail_interrupted()  # one instance: anything still "running" died with the last process
+    if interrupted:
+        log.warning("Marked %d review(s) interrupted by the last restart as failed", interrupted)
     from idealoop_ai import prompts, taxonomy
 
     from idealoop_ai.agents.triage import triage_schema
@@ -63,6 +67,9 @@ async def startup() -> None:
         seeded = await seed_sample_ideas(store)
         if seeded:
             log.info("Seeded %d sample ideas", seeded)
+    from idealoop_ai.overlap import get_index
+
+    await get_index().load(store)  # C5: every idea's vectors in memory; re-embeds after a model change
 
 
 async def shutdown() -> None:
@@ -221,13 +228,55 @@ async def patch_idea(idea_id: str, body: IdeaPatch, store: Store = Depends(store
 async def trigger_review(
     idea_id: str,
     force: bool = Query(default=False, description="Run even if nothing changed since the latest completed review."),
+    kind: Literal["full", "update", "check"] = Query(
+        default="full", description="full: submit, reshare, reviewer re-run. update: the author's 'Update my review' "
+        "(overlap is re-used when the idea text did not change). check: 'Check my idea' on a draft (Triage only)."),
     store: Store = Depends(store_dep),
 ):
     """Start a review in the background and poll GET /reviews/{review_id}. If the idea, its answers, the models
     and the prompts are unchanged since the latest completed review, that review is returned (reused=true)."""
     await _idea_or_404(store, idea_id)
-    review, reused = await start_review(store, idea_id, force=force)
+    review, reused = await start_review(store, idea_id, kind=kind, force=force)
     return ReviewAccepted(review_id=review.id, idea_id=idea_id, status=review.status, reused=reused)
+
+
+@app.post("/ideas/{idea_id}/priority", status_code=202, tags=["reviews"], dependencies=[api])
+async def trigger_priority(idea_id: str, store: Store = Depends(store_dep)) -> dict:
+    """C6: compute the priority score and recommendation on the latest completed review, if it has none yet.
+    Called when an idea moves to Under Review, or when a reviewer opens it."""
+    await _idea_or_404(store, idea_id)
+    return {"idea_id": idea_id, "priority": await start_priority(store, idea_id)}
+
+
+class ClarifyIn(BaseModel):
+    message: str
+
+
+@app.get("/ideas/{idea_id}/clarify", tags=["reviews"], dependencies=[api])
+async def get_clarify(idea_id: str, store: Store = Depends(store_dep)) -> dict:
+    """The author's conversation about the latest review's questions (opening message included)."""
+    from idealoop_ai.agents import clarify
+
+    return await clarify.load(store, await _idea_or_404(store, idea_id))
+
+
+@app.post("/ideas/{idea_id}/clarify", tags=["reviews"], dependencies=[api])
+async def post_clarify(idea_id: str, body: ClarifyIn, store: Store = Depends(store_dep)) -> dict:
+    """One conversation turn. Returns the conversation and `saved_answers` for the app to write to IdeaAnswers.
+    Starts no review."""
+    from idealoop_ai.agents import clarify
+
+    idea = await _idea_or_404(store, idea_id)
+    review = await store.latest_review(idea_id)
+    tri = review.agents.get("triage") if review else None
+    if tri and tri.result and "compliance-privacy" in tri.result.get("tags", {}).get("priority", []):
+        from idealoop_ai.llm.runner import current_sensitive
+
+        current_sensitive.set(True)  # A5: hybrid keeps this conversation on the local model
+    try:
+        return await clarify.send(store, idea, body.message.strip()[:2000], review)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.get("/reviews/{review_id}/usage", tags=["reviews"], dependencies=[api])
@@ -259,15 +308,29 @@ async def latest_review(
         default="full",
         description="'submitter' strips the overall priority/band/recommendation and other people's idea details.",
     ),
+    ensure_priority: bool = Query(default=False, description="Start the deferred priority step if it has not run (C6)."),
     store: Store = Depends(store_dep),
 ):
-    await _idea_or_404(store, idea_id)
     review = await store.latest_review(idea_id)
     if review is None:
+        await _idea_or_404(store, idea_id)
         raise HTTPException(status_code=404, detail=f"No review yet for {idea_id}")
+    if ensure_priority and review.status == "completed" and review.agents.get("priority") and review.agents["priority"].status in ("queued", "failed"):
+        await start_priority(store, idea_id)
+        review = await store.latest_review(idea_id)
     if view == "submitter":
-        return submitter_review_view(review, {i.id: i for i in await store.list_ideas()})
-    return review
+        from idealoop_ai.overlap import get_index
+
+        return submitter_review_view(review, get_index().entries)  # cards from memory, no database query
+    # R2: the reviewer's one score (priority, band, breakdown), computed in code from the Assess scores.
+    return {**review.model_dump(mode="json"), "scores": review_scores(review)}
+
+
+@app.get("/scores", tags=["reviews"], dependencies=[api])
+async def scores(store: Store = Depends(store_dep)):
+    """R2, reviewers only (the backend checks): every idea's priority score, band, AI recommendation and
+    closest match, from its newest finished review. One query; no AI call."""
+    return {idea_id: queue_entry(review) for idea_id, review in (await store.settled_reviews()).items()}
 
 
 # ---------------------------------------------------------------------------
@@ -278,7 +341,9 @@ async def latest_review(
 @app.post("/drafts/similar", response_model=DraftCheckResult, tags=["ai"], dependencies=[api])
 async def check_draft(body: IdeaInput, store: Store = Depends(store_dep)):
     """Pre-submit duplicate check. Embeddings only (no LLM), fast enough to call while the user types."""
-    return await extra_agents.draft_duplicate_check(body, store)
+    from idealoop_ai.overlap import draft_check
+
+    return await draft_check(body, store)
 
 
 @app.post("/merge", response_model=MergedIdea, tags=["ai"], dependencies=[api])

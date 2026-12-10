@@ -14,6 +14,16 @@ from idealoop_ai.config import get_settings
 
 log = logging.getLogger("idealoop.events")
 
+# Shared client, created on first use (a new httpx client per call costs ~0.7 s on Windows).
+_client: httpx.AsyncClient | None = None
+
+
+def _http() -> httpx.AsyncClient:
+    global _client
+    if _client is None:
+        _client = httpx.AsyncClient(timeout=15)
+    return _client
+
 
 async def notify_app(event: str, payload: dict[str, Any]) -> bool:
     """POST {event, ...payload} to APP_CALLBACK_URL. Retries twice; never raises."""
@@ -24,8 +34,7 @@ async def notify_app(event: str, payload: dict[str, Any]) -> bool:
     body = {"event": event, **payload}
     for attempt in range(3):
         try:
-            async with httpx.AsyncClient(timeout=15) as client:
-                r = await client.post(s.app_callback_url, json=body, headers=headers)
+            r = await _http().post(s.app_callback_url, json=body, headers=headers)
             if r.status_code < 400:
                 return True
             log.warning("App callback %s -> %s: %s", event, r.status_code, r.text[:200])

@@ -1,8 +1,8 @@
 # Prices used to estimate the cost of each model call (A3). Fill these in; null = cost not shown.
 # Per 1 million tokens, in US dollars. Cached input = prompt tokens served from the provider's cache.
-usd_to_inr: null
+usd_to_inr: 85   # assumption: check the current rate
 
 models:
-  openai/gpt-5-mini:         { input: null, cached_input: null, output: null }
+  openai/gpt-5-mini:         { input: 0.25, cached_input: 0.025, output: 2.00 }   # OpenAI list price; verify
   anthropic/claude-opus-5-5: { input: null, cached_input: null, output: null }
   ollama/qwen3:4b:           { input: 0, cached_input: 0, output: 0 }   # runs locally

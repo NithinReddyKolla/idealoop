@@ -21,19 +21,17 @@ INSTRUCTIONS = """
 You are the Triage agent. Read the employee's idea and fill in every field.
 
 - suggested_title: at most 8 words, naming the outcome.
-- problem, solution: one or two plain sentences each, in your own words. Use "" if the idea does not say.
-- beneficiaries: who benefits. success_metric: the measurable result if stated, else "". cost_hints: any
-  effort or cost the idea mentions, else "".
-- Tags: choose ONLY from the allowed values. type: exactly 1. priority: 1-2. topic: 1-3. tech: 0-3, only
-  technologies that are named or clearly implied. beneficiary: 1-2.
+- problem, solution: one short sentence each, in your own words. Use "" if the idea does not say.
+- success_metric: the measurable result if stated, else "".
+- Tags: choose ONLY from the allowed values. type: exactly 1. priority: exactly 1. topic: 1-2.
 - new_tag_label: only if an important topic is missing from the topic list, a short label for it; otherwise "".
 - Be strict with these three yes/no checks; answer false when in doubt:
-  has_clear_problem: the idea says who has what problem today (not just "it would be better").
-  has_concrete_solution: the idea says what would be built or changed, specifically enough to estimate.
+  has_clear_problem: the idea says who has what problem or inconvenience today (not just "it would be better").
+  has_concrete_solution: the idea says what would be built, bought or changed, specifically enough to estimate.
   has_measurable_outcome: the idea states a measurable result (hours, %, money, counts), not a feeling.
-- missing: short phrases naming what is missing (empty if nothing).
-- questions: at most 3 short questions that would fill the most important gaps, most important first,
-  each with its area. No questions if all three checks are true.
+- missing: at most 3 short phrases naming what is missing (empty if nothing).
+- questions: at most 3 short questions (under 20 words each) that would fill the most important gaps, most
+  important first, each with its area. No questions if all three checks are true.
 """
 
 
@@ -55,15 +53,11 @@ def triage_schema() -> type[BaseModel]:
         suggested_title=(str, ...),
         problem=(str, ...),
         solution=(str, ...),
-        beneficiaries=(str, ...),
         success_metric=(str, ...),
-        cost_hints=(str, ...),
         idea_type=(Literal["innovation", "process", "facilities", "other"], ...),
         type_tag=(_enum("type"), ...),
-        priority_tags=(list[_enum("priority")], Field(description="1-2 values")),
-        topic_tags=(list[_enum("topic")], Field(description="1-3 values")),
-        tech_tags=(list[_enum("tech")], Field(description="0-3 values")),
-        beneficiary_tags=(list[_enum("beneficiary")], Field(description="1-2 values")),
+        priority_tag=(_enum("priority"), ...),
+        topic_tags=(list[_enum("topic")], Field(description="1-2 values")),
         new_tag_label=(str, Field(description='Short label, or "" if none')),
         has_clear_problem=(bool, ...),
         has_concrete_solution=(bool, ...),
@@ -91,13 +85,14 @@ class TriageResult(BaseModel):
     suggested_title: str
     problem: str
     solution: str
-    beneficiaries: str
+    beneficiaries: str = ""  # no longer asked (POC slim-down); kept so older stored results still load
     success_metric: str
-    cost_hints: str
+    cost_hints: str = ""
     idea_type: str
     tags: dict[str, list[str]]  # facet -> slugs, all from the fixed list
     proposed_tag: Optional[ProposedTag] = None  # not shown to anyone until approved
     completeness: Literal["low", "medium", "high"]
+    clarity_score: int = 5  # 0-10, from the same checks; shown when the review stops early (C2)
     missing: list[str]
     questions: list[TriageQuestion]
 
@@ -109,15 +104,25 @@ class TriageResult(BaseModel):
 EXISTING_TAG_SIMILARITY = 0.85  # a proposed label this close to an existing tag label uses that tag instead
 
 
+# idea_type follows the type tag where they overlap, so the two never disagree (small models often do).
+TYPE_FROM_TAG = {"facilities-request": "facilities", "process-change": "process"}
+
 # A description this short is too vague to evaluate, whatever the model says (small models are lenient).
 MIN_WORDS = 15
 
 
 def completeness_of(problem: bool, solution: bool, outcome: bool, words: int) -> str:
     """Completeness is decided in code from the model's three checks (reliable even on a 4B model)."""
-    if words < MIN_WORDS or not (problem and solution):
+    # Stop early only when there is too little text, or neither a problem nor a solution: an idea with one of
+    # the two can still be assessed (clarity scores low and the author gets questions).
+    if words < MIN_WORDS or not (problem or solution):
         return "low"
-    return "high" if outcome else "medium"
+    return "high" if problem and solution and outcome else "medium"
+
+
+def clarity_of(problem: bool, solution: bool, outcome: bool, words: int) -> int:
+    score = 1 + 3 * problem + 3 * solution + 2 * outcome
+    return min(score, 3) if words < MIN_WORDS else score
 
 
 def question_id(text: str) -> str:
@@ -148,10 +153,8 @@ async def run_triage(idea: IdeaInput) -> TriageResult:
     caps = {f: taxonomy.LIMITS[f][1] for f in taxonomy.FACETS}
     tags = {
         "type": [out.type_tag],
-        "priority": _dedupe(out.priority_tags, caps["priority"]),
+        "priority": [out.priority_tag],
         "topic": _dedupe(out.topic_tags, caps["topic"]),
-        "tech": _dedupe(out.tech_tags, caps["tech"]),
-        "beneficiary": _dedupe(out.beneficiary_tags, caps["beneficiary"]),
     }
     existing, proposed = await _match_or_propose(out.new_tag_label)
     if existing and existing not in tags["topic"]:
@@ -163,22 +166,25 @@ async def run_triage(idea: IdeaInput) -> TriageResult:
         if q.text.strip() and qid not in seen:
             seen.add(qid)
             questions.append(TriageQuestion(id=qid, text=q.text.strip(), area=q.area))
-    words = len(f"{idea.description} {idea.expected_impact}".split())
+    answers = " ".join(a.answer for a in getattr(idea, "answers", []))  # answers count as part of the idea (C8)
+    words = len(f"{idea.description} {idea.expected_impact} {answers}".split())
     completeness = completeness_of(out.has_clear_problem, out.has_concrete_solution, out.has_measurable_outcome, words)
     if completeness == "high":
         questions = []
+    elif completeness == "low" and not questions:  # never leave the author stuck without a question
+        text = "What problem do people have today, what exactly would you build or change, and how would you measure success?"
+        questions = [TriageQuestion(id=question_id(text), text=text, area="clarity")]
 
     return TriageResult(
         suggested_title=out.suggested_title.strip()[:120],
         problem=out.problem.strip(),
         solution=out.solution.strip(),
-        beneficiaries=out.beneficiaries.strip(),
         success_metric=out.success_metric.strip(),
-        cost_hints=out.cost_hints.strip(),
-        idea_type=out.idea_type,
+        idea_type=TYPE_FROM_TAG.get(out.type_tag, out.idea_type),
         tags=tags,
         proposed_tag=proposed,
         completeness=completeness,
-        missing=[m.strip() for m in out.missing if m.strip()][:5],
+        clarity_score=clarity_of(out.has_clear_problem, out.has_concrete_solution, out.has_measurable_outcome, words),
+        missing=[m.strip() for m in out.missing if m.strip()][:3],
         questions=questions[:3],
     )

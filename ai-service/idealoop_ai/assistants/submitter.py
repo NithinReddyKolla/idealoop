@@ -11,7 +11,7 @@ import json
 from typing import Optional
 
 from idealoop_ai.agents import review_agents as ra
-from idealoop_ai.agents.extra_agents import draft_duplicate_check
+from idealoop_ai.overlap import draft_check as draft_duplicate_check
 from idealoop_ai.agents.llm import format_idea
 from idealoop_ai.assistants.common import AccessDenied, NotFound, Turn, resolve_session_id, run_assistant
 from idealoop_ai.config import get_settings

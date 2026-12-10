@@ -1,7 +1,7 @@
 """Local text embeddings via fastembed (ONNX, no torch, no API key).
 
 Everything else calls `embed()` / `embed_idea()`, so the model can be swapped from config.
-all-MiniLM-L6-v2 -> 384 dimensions -> Supabase column `vector(384)`.
+BAAI/bge-small-en-v1.5 -> 384 dimensions. Vectors are normalised, so cosine similarity is a dot product.
 """
 
 import asyncio
@@ -21,6 +21,7 @@ def _model():
 
 
 def idea_text(idea: IdeaInput) -> str:
+    """The idea as written (title, description, impact), without answers: what overlap detection compares."""
     parts = [idea.title.strip(), idea.description.strip()]
     if idea.expected_impact:
         parts.append(f"Expected impact: {idea.expected_impact.strip()}")
@@ -46,5 +47,5 @@ def cosine(a: list[float], b: list[float]) -> float:
 
 
 def warm_up() -> None:
-    """Load the model once at startup (first load downloads ~90 MB)."""
+    """Load the model once at startup (the first load downloads it, ~70 MB)."""
     _embed_sync(["warm up"])

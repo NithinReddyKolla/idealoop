@@ -30,6 +30,7 @@ EXPECTED = [
     ("IDEA-006", "type", "facilities-request", True),
     ("IDEA-007", "priority", "compliance-privacy", True),
     ("IDEA-008", "completeness", "low", True),
+    ("IDEA-006", "completeness", "low", False),  # a concrete facilities request is assessed, not stopped
 ]
 
 

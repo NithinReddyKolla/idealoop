@@ -17,12 +17,13 @@ import json
 import logging
 from typing import Any, Optional
 
+import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from idealoop_ai.config import get_settings
-from idealoop_ai.models import AgentRun, Idea, Review
+from idealoop_ai.models import AgentRun, Idea, IdeaAnswer, Review
 from idealoop_ai.store.base import Store
 
 log = logging.getLogger("idealoop.store")
@@ -57,6 +58,14 @@ CREATE TABLE IF NOT EXISTS ai.overlap_pairs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (idea_code, other_code)
 );
+-- C5: problem and solution vectors (from Triage) next to the whole-text vector.
+ALTER TABLE ai.idea_embeddings ADD COLUMN IF NOT EXISTS problem_text TEXT NULL;
+ALTER TABLE ai.idea_embeddings ADD COLUMN IF NOT EXISTS solution_text TEXT NULL;
+ALTER TABLE ai.idea_embeddings ADD COLUMN IF NOT EXISTS problem_vector JSONB NULL;
+ALTER TABLE ai.idea_embeddings ADD COLUMN IF NOT EXISTS solution_vector JSONB NULL;
+-- C2/C8: "needs_clarification" status (widened, never narrowed) and review metadata.
+ALTER TABLE ai.reviews ALTER COLUMN status TYPE VARCHAR(24);
+ALTER TABLE ai.reviews ADD COLUMN IF NOT EXISTS meta JSONB NOT NULL DEFAULT '{}'::jsonb;
 CREATE TABLE IF NOT EXISTS ai.artifacts (
     idea_code  VARCHAR(15) NOT NULL,
     kind       VARCHAR(40) NOT NULL,
@@ -108,8 +117,11 @@ class PostgresStore(Store):
             raise RuntimeError("STORE_BACKEND=postgres needs DATABASE_URL")
         url = url.replace("postgresql+psycopg://", "postgresql://", 1)
         # Small pool: Supabase's session pooler allows only a few connections per project.
+        # Supabase's pooler drops idle connections: recycle ours before that (max_idle) and retry a query once
+        # on a dropped one (_retrying) instead of checking every connection (+1 round trip per query).
         self._pool = ConnectionPool(
-            url, min_size=1, max_size=3, open=False, kwargs={"row_factory": dict_row, "autocommit": True}
+            url, min_size=1, max_size=3, open=False, max_idle=60, max_lifetime=900,
+            kwargs={"row_factory": dict_row, "autocommit": True},
         )
 
     # ------------------------------------------------------------------ plumbing
@@ -117,13 +129,23 @@ class PostgresStore(Store):
     async def _run(self, fn, *args):
         return await asyncio.to_thread(fn, *args)
 
+    def _retrying(self, fn):
+        """Run fn(conn); once more on a fresh connection if the server dropped the first (the pool discards it)."""
+        for attempt in (1, 2):
+            conn = None
+            try:
+                with self._pool.connection() as conn:
+                    return fn(conn)
+            except psycopg.OperationalError as exc:
+                if attempt == 2 or (conn is not None and not conn.closed):
+                    raise
+                log.warning("Database connection was dropped (%s); retrying once", str(exc).splitlines()[0])
+
     def _query(self, sql: str, params: Any = None) -> list[dict]:
-        with self._pool.connection() as conn:
-            return conn.execute(sql, params).fetchall()
+        return self._retrying(lambda conn: conn.execute(sql, params).fetchall())
 
     def _exec(self, sql: str, params: Any = None) -> None:
-        with self._pool.connection() as conn:
-            conn.execute(sql, params)
+        self._retrying(lambda conn: conn.execute(sql, params))
 
     async def init(self) -> None:
         def setup():
@@ -142,18 +164,12 @@ class PostgresStore(Store):
         rows = self._query(IDEAS_SQL + where + ' ORDER BY i."Id"', params)
         if not rows:
             return []
-        answers: dict[int, list[str]] = {}
-        for a in self._query(
-            'SELECT "IdeaId" AS idea, "Question" AS q, "Answer" AS a FROM "IdeaAnswers" '
-            'WHERE "IdeaId" = ANY(%s) ORDER BY "IdeaId", "Seq"',
-            ([r["pk"] for r in rows],),
-        ):
-            answers.setdefault(a["idea"], []).append(f"- Q: {a['q']}\n  A: {a['a']}")
+        answers: dict[int, list[IdeaAnswer]] = {}
+        for a in self._answers([r["pk"] for r in rows]):
+            answers.setdefault(a["idea"], []).append(IdeaAnswer(question_id=a.get("qid"), question=a["q"], answer=a["a"]))
         ideas = []
         for r in rows:
             description = description_of(r["problem"], r["solution"])
-            if r["pk"] in answers:
-                description += "\n\nAnswers to follow-up questions:\n" + "\n".join(answers[r["pk"]])
             ideas.append(
                 Idea(
                     id=r["code"],
@@ -166,9 +182,17 @@ class PostgresStore(Store):
                     owner_id=r["owner"],
                     created_at=r["submitted_at"],
                     updated_at=r["updated_at"],
+                    answers=answers.get(r["pk"], []),
                 )
             )
         return ideas
+
+    def _answers(self, pks: list[int]) -> list[dict]:
+        base = 'SELECT "IdeaId" AS idea, {qid}"Question" AS q, "Answer" AS a FROM "IdeaAnswers" WHERE "IdeaId" = ANY(%s) ORDER BY "IdeaId", "Seq"'
+        try:
+            return self._query(base.format(qid='"QuestionId" AS qid, '), (pks,))
+        except Exception:  # the app has not added QuestionId yet (schema < 5)
+            return self._query(base.format(qid=""), (pks,))
 
     async def list_ideas(self) -> list[Idea]:
         # Drafts are private to their author and never part of the shared portfolio.
@@ -189,7 +213,7 @@ class PostgresStore(Store):
 
     def _upsert_embeddings(self, rows: list[tuple[str, str, list[float]]]) -> None:
         model = get_settings().embedding_model
-        with self._pool.connection() as conn:
+        def write(conn):
             with conn.cursor() as cur:
                 cur.executemany(
                     "INSERT INTO ai.idea_embeddings (idea_code, text_hash, model, vector) VALUES (%s, %s, %s, %s) "
@@ -197,6 +221,8 @@ class PostgresStore(Store):
                     "vector = EXCLUDED.vector, updated_at = now()",
                     [(code, h, model, Jsonb(vec)) for code, h, vec in rows],
                 )
+
+        self._retrying(write)
 
     async def save_embedding(self, idea_id: str, vector: list[float]) -> None:
         from idealoop_ai.embeddings import idea_text
@@ -258,16 +284,17 @@ class PostgresStore(Store):
             finished_at=row["finished_at"],
             input_hash=(row.get("input_hash") or "").strip() or None,
             kind=row.get("kind") or "full",
+            meta=row.get("meta") or {},
         )
 
     async def create_review(self, review: Review) -> Review:
         agents = {k: v.model_dump(mode="json") for k, v in review.agents.items()}
         await self._run(
             self._exec,
-            "INSERT INTO ai.reviews (id, idea_code, status, model, agents, created_at, input_hash, kind) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            "INSERT INTO ai.reviews (id, idea_code, status, model, agents, created_at, input_hash, kind, meta) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (review.id, review.idea_id, review.status, review.model, Jsonb(agents), review.created_at,
-             review.input_hash, review.kind),
+             review.input_hash, review.kind, Jsonb(review.meta)),
         )
         return review
 
@@ -279,8 +306,17 @@ class PostgresStore(Store):
             ([run.agent], Jsonb(run.model_dump(mode="json")), review_id),
         )
 
+    async def update_agent_runs(self, review_id: str, runs: list[AgentRun]) -> None:
+        # `||` merges the given agents into the JSON object in one statement; other agents are untouched.
+        if runs:
+            await self._run(
+                self._exec,
+                "UPDATE ai.reviews SET agents = agents || %s WHERE id = %s",
+                (Jsonb({r.agent: r.model_dump(mode="json") for r in runs}), review_id),
+            )
+
     async def update_review(self, review_id: str, **fields: Any) -> None:
-        allowed = {k: v for k, v in fields.items() if k in ("status", "finished_at")}
+        allowed = {k: (Jsonb(v) if k == "meta" else v) for k, v in fields.items() if k in ("status", "finished_at", "meta")}
         if not allowed:
             return
         sets = ", ".join(f"{k} = %s" for k in allowed)
@@ -297,6 +333,77 @@ class PostgresStore(Store):
             (idea_id.upper(),),
         )
         return self._to_review(rows[0]) if rows else None
+
+    async def fail_interrupted(self) -> int:
+        rows = await self._run(
+            self._query,
+            "UPDATE ai.reviews SET status = 'failed', finished_at = now() "
+            "WHERE status IN ('queued', 'running') RETURNING id",
+        )
+        return len(rows)
+
+    async def recent_reviews(self, idea_id: str, limit: int = 5) -> list[Review]:
+        rows = await self._run(
+            self._query,
+            "SELECT * FROM ai.reviews WHERE idea_code = %s ORDER BY created_at DESC LIMIT %s",
+            (idea_id.upper(), limit),
+        )
+        return [self._to_review(r) for r in rows]
+
+    async def settled_reviews(self) -> dict[str, Review]:
+        # Only the agents the score, recommendation and closest match need, without their usage logs:
+        # the full rows are several times larger, and every byte crosses to Sydney.
+        rows = await self._run(
+            self._query,
+            "WITH latest AS ("
+            "  SELECT DISTINCT ON (idea_code) id FROM ai.reviews"
+            "  WHERE kind <> 'check' AND status IN ('completed', 'needs_clarification')"
+            "  ORDER BY idea_code, created_at DESC) "
+            "SELECT r.id, r.idea_code, r.status, r.model, r.created_at, r.finished_at, r.input_hash, r.kind, "
+            "  '{}'::jsonb AS meta, "
+            "  COALESCE((SELECT jsonb_object_agg(k, v - 'usage') FROM jsonb_each(r.agents) AS e(k, v)"
+            "    WHERE k IN ('assess', 'evaluation', 'feasibility', 'cost', 'priority', 'overlap', 'duplicate')), '{}'::jsonb) AS agents "
+            "FROM ai.reviews r JOIN latest USING (id)",
+        )
+        return {r["idea_code"]: self._to_review(r) for r in rows}
+
+    # ------------------------------------------------------------------ overlap vectors (C5)
+
+    async def load_vectors(self) -> dict[str, dict[str, Any]]:
+        rows = await self._run(
+            self._query,
+            "SELECT idea_code, text_hash, model, vector, problem_text, solution_text, problem_vector, solution_vector "
+            "FROM ai.idea_embeddings",
+        )
+        return {r["idea_code"]: {**r, "text_hash": (r["text_hash"] or "").strip()} for r in rows}
+
+    def _save_parts(self, code: str, problem: str, solution: str, pv: list[float], sv: list[float]) -> None:
+        self._exec(
+            "UPDATE ai.idea_embeddings SET problem_text = %s, solution_text = %s, problem_vector = %s, "
+            "solution_vector = %s, updated_at = now() WHERE idea_code = %s",
+            (problem, solution, Jsonb(pv), Jsonb(sv), code.upper()),
+        )
+
+    async def save_vectors(self, idea_id: str, text_hash: str, text_vec: list[float],
+                           parts: Optional[tuple[str, str, list[float], list[float]]] = None) -> None:
+        await self._run(self._upsert_embeddings, [(idea_id.upper(), text_hash, text_vec)])
+        if parts:
+            await self._run(self._save_parts, idea_id, *parts)
+
+    async def idea_tags(self) -> dict[str, dict[str, list[str]]]:
+        try:
+            rows = await self._run(
+                self._query,
+                'SELECT i."Code" AS code, t."Facet" AS facet, t."Slug" AS slug FROM "IdeaTags" it '
+                'JOIN "Ideas" i ON i."Id" = it."IdeaId" JOIN "Tags" t ON t."Id" = it."TagId" '
+                """WHERE NOT it."Removed" AND t."Status" = 'active'""",
+            )
+        except Exception:  # tags not created yet
+            return {}
+        out: dict[str, dict[str, list[str]]] = {}
+        for r in rows:
+            out.setdefault(r["code"], {}).setdefault(r["facet"], []).append(r["slug"])
+        return out
 
     # ------------------------------------------------------------------ overlap pair cache (A4)
 

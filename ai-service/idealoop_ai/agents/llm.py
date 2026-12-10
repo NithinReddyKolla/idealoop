@@ -35,6 +35,8 @@ def format_idea(idea: IdeaInput, label: str = "idea") -> str:
         f"Description: {idea.description}\n"
         f"Expected impact: {idea.expected_impact or '(not stated)'}"
     )
+    if isinstance(idea, Idea) and idea.answers:
+        body += "\nAnswers to earlier questions:\n" + "\n".join(f"- Q: {a.question}\n  A: {a.answer}" for a in idea.answers)
     return "\n".join(meta + [wrap_data(label, body)])
 
 

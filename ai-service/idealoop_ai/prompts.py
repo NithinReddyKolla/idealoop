@@ -15,11 +15,12 @@ from idealoop_ai.config import get_settings
 from idealoop_ai.safety import DATA_RULE
 
 PROMPT_VERSIONS: dict[str, str] = {
-    "triage": "2",
-    "overlap": "2",
-    "assess": "1",
-    "improve": "2",
-    "priority": "2",
+    "triage": "6",
+    "overlap": "3",
+    "assess": "3",
+    "improve": "6",
+    "clarify": "8",
+    "priority": "3",
     "coach": "2",
     # legacy agents (replaced in Phase C)
     "duplicate": "2",

@@ -15,6 +15,7 @@ class MemoryStore(Store):
         self._reviews: dict[str, Review] = {}
         self._artifacts: dict[tuple[str, str], dict[str, Any]] = {}
         self._pairs: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+        self._parts: dict[str, dict[str, Any]] = {}
         self._lock = asyncio.Lock()
 
     async def list_ideas(self) -> list[Idea]:
@@ -62,6 +63,32 @@ class MemoryStore(Store):
     async def latest_review(self, idea_id: str) -> Optional[Review]:
         reviews = [r for r in self._reviews.values() if r.idea_id == idea_id]
         return max(reviews, key=lambda r: r.created_at) if reviews else None
+
+    async def recent_reviews(self, idea_id: str, limit: int = 5) -> list[Review]:
+        reviews = sorted((r for r in self._reviews.values() if r.idea_id == idea_id), key=lambda r: r.created_at, reverse=True)
+        return reviews[:limit]
+
+    async def load_vectors(self) -> dict[str, dict[str, Any]]:
+        return {k: dict(v) for k, v in self._parts.items()}
+
+    async def save_vectors(self, idea_id: str, text_hash: str, text_vec: list[float],
+                           parts: Optional[tuple[str, str, list[float], list[float]]] = None) -> None:
+        self._vectors[idea_id] = text_vec
+        from idealoop_ai.config import get_settings
+
+        row = self._parts.setdefault(idea_id, {})
+        row.update(text_hash=text_hash, model=get_settings().embedding_model, vector=text_vec)
+        if parts:
+            row.update(problem_text=parts[0], solution_text=parts[1], problem_vector=parts[2], solution_vector=parts[3])
+
+    async def idea_tags(self) -> dict[str, dict[str, list[str]]]:
+        out = {}
+        for idea_id in self._ideas:
+            latest = await self.latest_review(idea_id)
+            tri = latest.agents.get("triage") if latest else None
+            if tri and tri.result:
+                out[idea_id] = tri.result.get("tags", {})
+        return out
 
     async def get_pair(self, idea_id: str, other_id: str, idea_hash: str, other_hash: str) -> Optional[dict[str, Any]]:
         return self._pairs.get((idea_id, other_id, idea_hash, other_hash))
