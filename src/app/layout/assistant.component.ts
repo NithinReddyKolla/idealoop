@@ -50,13 +50,16 @@ const MODE_LABEL: Record<AssistantMode, string> = { submitter: 'Idea coach', rev
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [FormsModule, IconComponent, AvatarComponent],
   template: `
-    <div class="assistant" [class.embedded]="embedded()" [attr.role]="embedded() ? 'region' : 'dialog'" aria-label="IdeaSphere AI Assistant">
+    <div class="assistant" [class.embedded]="embedded()" [class.portfolio]="embedded() && !scope()" [attr.role]="embedded() ? 'region' : 'dialog'" aria-label="IdeaSphere AI Assistant">
       <header>
         <span class="avatar sm" style="background: rgba(255, 255, 255, 0.15)"><svg icon="sparkles" class="sm"></svg></span>
         <div class="grow">
-          @if (embedded()) {
+          @if (embedded() && scope()) {
             <b>Ask AI about this idea</b>
             <div class="xs" style="color: #aab6d3">Scores, risks, similar ideas, a draft for the author{{ claude() ? '' : ' · built-in answers (AI service offline)' }}</div>
+          } @else if (embedded()) {
+            <b>Ask AI about the ideas</b>
+            <div class="xs" style="color: #aab6d3">Counts, priorities, overlaps, any idea by ID{{ claude() ? '' : ' · built-in answers (AI service offline)' }}</div>
           } @else {
             <b>IdeaSphere AI · {{ claude() ? modeLabel[mode()] : 'built-in' }}</b>
             <div class="xs" style="color: #aab6d3">{{ scope() ? 'Looking at ' + scope() : 'Ask about ideas, overlaps, and projects' }}{{ claude() ? ' · Claude' : '' }}</div>
@@ -76,7 +79,7 @@ const MODE_LABEL: Record<AssistantMode, string> = { submitter: 'Idea coach', rev
               <span class="avatar sm" style="background: var(--primary)">AI</span>
               <div class="grow">
                 <div class="bubble" [innerHTML]="html(m.text)"></div>
-                @if (embedded() && mode() === 'reviewer' && !m.error) {
+                @if (embedded() && scope() && mode() === 'reviewer' && !m.error) {
                   <button type="button" class="btn ghost xs mt-4" (click)="useText.emit(plain(m.text))"><svg icon="edit" class="sm"></svg> Use as my rationale</button>
                 }
                 @for (d of m.drafts ?? []; track $index) {
@@ -93,7 +96,10 @@ const MODE_LABEL: Record<AssistantMode, string> = { submitter: 'Idea coach', rev
           <div class="msg">
             <span class="avatar sm" style="background: var(--primary)">AI</span>
             <div class="bubble">
-              @if (embedded() && mode() === 'reviewer') {
+              @if (embedded() && mode() === 'reviewer' && !scope()) {
+                Hi {{ firstName() }}! Ask me about the whole portfolio: how many ideas came in, which are top priority, which
+                overlap, or anything about an idea by its ID. Counts come straight from the data.
+              } @else if (embedded() && mode() === 'reviewer') {
                 Hi {{ firstName() }}! Ask me anything about {{ scope() }}: why it scored as it did, its risks, how it compares with
                 similar ideas, or ask me to draft your feedback. I only recommend; you decide.
               } @else {
@@ -166,7 +172,7 @@ export class AssistantComponent {
       case 'reviewer':
         return this.scope()
           ? ['Should we approve this? Why?', 'What are the biggest risks?', 'How is it different from similar ideas?', 'Draft feedback for the author']
-          : ['Top P1 ideas right now', 'Which ideas overlap and should be merged?', 'Compare the DevOps ideas'];
+          : ['How many ideas were submitted this month?', 'Top P1 ideas right now', 'Which ideas overlap and should be merged?', 'Which department submits the most ideas?'];
       case 'owner':
         return ['Are we on track?', 'Planned vs actual impact', 'Draft this week\'s progress update'];
       default:

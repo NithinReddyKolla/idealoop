@@ -8,6 +8,7 @@ DRAFT ONLY: it never edits ideas, posts comments or changes status. Drafts are r
 """
 
 import json
+from datetime import date, timedelta
 from typing import Literal, Optional
 
 from idealoop_ai.agents import extra_agents as xa
@@ -27,6 +28,8 @@ evidence-led and neutral: cite scores, rationale and findings, surface trade-off
 clear recommendation. The human decides.
 
 - Use the tools to look things up; never guess scores or content.
+- For any count ("how many ideas this month?", "which department submits most?"), call portfolio_stats and
+  quote its numbers and as_of date. Never count or estimate yourself. Mention idea IDs when listing.
 - When the user doubts an AI score, run second_opinion on that agent and compare honestly; say if
   the second run disagrees.
 - For overlapping ideas, use draft_merge_proposal. For approved ideas, draft_execution_plan.
@@ -93,6 +96,62 @@ def _tools(store: Store, turn: Turn, scoped_idea_id: Optional[str], comments: li
             )
         rows.sort(key=lambda r: r["priority_score"] or -1, reverse=True)
         return json.dumps(rows)
+
+    async def portfolio_stats(
+        group_by: Literal["status", "department", "month", "band"] = "status",
+        period: Literal["all", "this_month", "last_month", "last_30_days", "this_quarter", "this_year"] = "all",
+        department: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> str:
+        """Count shared ideas (drafts excluded), grouped by status, department, submission month or priority band.
+        Use this for EVERY "how many" or "which department has most" question: the counts are exact.
+
+        Args:
+            group_by: "status", "department", "month" (submission month) or "band" (P1-P4, or "no score").
+            period: Submission date window: "all", "this_month", "last_month", "last_30_days", "this_quarter", "this_year".
+            department: Optional department filter, e.g. "QA".
+            status: Optional status filter, e.g. "submitted", "under_review", "approved", "needs_revision".
+        """
+        today = date.today()
+        start, end = None, None
+        if period == "this_month":
+            start = today.replace(day=1)
+        elif period == "last_month":
+            end = today.replace(day=1)
+            start = (end - timedelta(days=1)).replace(day=1)
+        elif period == "last_30_days":
+            start = today - timedelta(days=30)
+        elif period == "this_quarter":
+            start = today.replace(month=3 * ((today.month - 1) // 3) + 1, day=1)
+        elif period == "this_year":
+            start = today.replace(month=1, day=1)
+        settled = await store.settled_reviews() if group_by == "band" else {}
+        groups: dict[str, list[str]] = {}
+        total = 0
+        for idea in await store.list_ideas():
+            day = idea.created_at.date()
+            if (start and day < start) or (end and day >= end):
+                continue
+            if department and idea.department.lower() != department.lower():
+                continue
+            if status and idea.status != status.lower().replace(" ", "_"):
+                continue
+            if group_by == "status":
+                key = idea.status
+            elif group_by == "department":
+                key = idea.department
+            elif group_by == "month":
+                key = day.strftime("%Y-%m")
+            else:
+                key = queue_entry(settled.get(idea.id)).get("priority_band") or "no score"
+            groups.setdefault(key, []).append(idea.id)
+            total += 1
+        return json.dumps({
+            "as_of": today.isoformat(), "period": period,
+            "from": start.isoformat() if start else None, "until_before": end.isoformat() if end else None,
+            "total": total,
+            "groups": {k: {"count": len(v), "ideas": v[:10]} for k, v in sorted(groups.items(), key=lambda kv: -len(kv[1]))},
+        })
 
     async def search_ideas(query: str, limit: int = 5) -> str:
         """Semantic search across all ideas.
@@ -197,6 +256,7 @@ def _tools(store: Store, turn: Turn, scoped_idea_id: Optional[str], comments: li
 
     return [
         list_ideas,
+        portfolio_stats,
         search_ideas,
         get_idea_review,
         compare_ideas,

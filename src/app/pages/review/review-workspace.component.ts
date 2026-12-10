@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { AiService } from '../../core/ai.service';
+import { AiService, agentOf, type ImprovementResult, type TriageResult } from '../../core/ai.service';
 import { AuthService } from '../../core/auth.service';
 import { errorMessage } from '../../core/api.service';
 import { IdeaStore } from '../../core/idea-store.service';
@@ -240,6 +240,15 @@ export class ReviewWorkspaceComponent {
     this.chat()?.ask(`Why do you recommend we ${label} this idea? What would change your mind?`);
   }
 
+  /** R4: a "Committee asked for" draft from the review: what Triage found missing, then Improve's points. */
+  private changesFromAi(): string {
+    const env = this.ai.review(this.ideaId())();
+    const missing = agentOf<TriageResult>(env, 'triage').result?.missing ?? [];
+    const points = (agentOf<ImprovementResult>(env, 'improvement').result?.suggestions ?? []).map((s) => s.suggestion);
+    const items = [...missing.map((m) => `Add ${m.charAt(0).toLowerCase()}${m.slice(1)}`), ...points].slice(0, 4);
+    return items.length ? `Before we can decide, please:\n${items.map((x) => `- ${x}`).join('\n')}` : '';
+  }
+
   protected scrollTo(id: string): void {
     const el = document.getElementById(id);
     if (!el) return;
@@ -251,6 +260,14 @@ export class ReviewWorkspaceComponent {
 
   protected async decide(decision: Decision): Promise<void> {
     const rationale = this.rationale().trim();
+    if (decision === 'Needs Revision' && !rationale) {
+      const draft = this.changesFromAi();
+      if (draft) {
+        this.rationale.set(draft);
+        this.invalid.set(false);
+        return this.toast.show('Pre-filled with what the AI found missing. Edit it, then press Request changes again.');
+      }
+    }
     if (decision !== 'Approved' && !rationale) {
       this.invalid.set(true);
       return this.toast.error('Please add a reviewer comment explaining this decision.');

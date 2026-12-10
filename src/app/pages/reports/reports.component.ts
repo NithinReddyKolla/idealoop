@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { Api } from '../../core/api.service';
+import { AiService } from '../../core/ai.service';
 import { IdeaStore } from '../../core/idea-store.service';
 import { monthLabel } from '../../core/date';
 import { C, HEALTH_COLOR, money } from '../../core/format';
@@ -40,10 +41,15 @@ let lastRange: DateRange = '6m';
     } @else {
       @let d = r()!;
       @let s = d.summary;
-      <div class="grid g-4">
+      <div class="grid g-5">
         <div class="card kpi"><span class="kpi-icon tone-amber"><svg icon="bulb"></svg></span><div><div class="label">Ideas (all time)</div><div class="value">{{ s.totalIdeas }}</div></div></div>
         <div class="card kpi"><span class="kpi-icon tone-green"><svg icon="check_circle"></svg></span><div><div class="label">Approval rate</div><div class="value">{{ s.approvalRate }}%</div><div class="delta flat">of decided ideas</div></div></div>
-        <div class="card kpi"><span class="kpi-icon tone-blue"><svg icon="sparkles"></svg></span><div><div class="label">Avg. AI score</div><div class="value">{{ s.avgScore }}<span class="muted" style="font-size: 15px">/10</span></div></div></div>
+        <div class="card kpi"><span class="kpi-icon tone-blue"><svg icon="sparkles"></svg></span><div><div class="label">Avg. AI priority</div><div class="value">{{ aiStats().avgPriority ?? '—' }}<span class="muted" style="font-size: 15px">/100</span></div></div></div>
+        <div class="card kpi" data-tip="Decided ideas where the reviewer's decision matched the AI's recommendation (Approve, Changes, Park; a rejection counts as matching Park).">
+          <span class="kpi-icon tone-violet"><svg icon="check_circle"></svg></span>
+          <div><div class="label">AI–reviewer agreement</div><div class="value">{{ aiStats().agreement === null ? '—' : aiStats().agreement + '%' }}</div>
+            <div class="delta flat">{{ aiStats().matched }} of {{ aiStats().compared }} decided ideas</div></div>
+        </div>
         <div class="card kpi">
           <span class="kpi-icon tone-violet"><svg icon="dollar"></svg></span>
           <div><div class="label">Budget committed</div><div class="value">{{ money(s.budgetTotal) }}</div><div class="delta flat">{{ money(s.budgetSpent) }} spent · {{ s.projects }} projects</div></div>
@@ -135,6 +141,21 @@ let lastRange: DateRange = '6m';
 export class ReportsComponent {
   private readonly api = inject(Api);
   private readonly store = inject(IdeaStore);
+  private readonly ai = inject(AiService);
+  /** R7: how often reviewers' decisions match the AI's recommendation, and the average AI priority. */
+  protected readonly aiStats = computed(() => {
+    const scores = this.ai.scores();
+    const same: Record<string, string[]> = { approved: ['Approved'], needs_revision: ['Needs Revision'], parked: ['Parked', 'Rejected'] };
+    const decided = this.store.shared().filter((i) => ['Approved', 'Needs Revision', 'Parked', 'Rejected'].includes(i.status) && scores[i.id]?.recommendation);
+    const matched = decided.filter((i) => same[scores[i.id]!.recommendation!]?.includes(i.status)).length;
+    const pr = Object.values(scores).filter((s) => s.state === 'scored' && s.priorityScore != null).map((s) => s.priorityScore!);
+    return {
+      compared: decided.length,
+      matched,
+      agreement: decided.length ? Math.round((matched / decided.length) * 100) : null,
+      avgPriority: pr.length ? Math.round(pr.reduce((a, b) => a + b, 0) / pr.length) : null,
+    };
+  });
 
   protected readonly ranges = RANGES;
   protected readonly range = signal<DateRange>(lastRange);
@@ -166,6 +187,7 @@ export class ReportsComponent {
   protected readonly impact = computed(() => (this.r()?.impact ?? []).slice(0, 5).map((m) => ({ label: m.metric, sub: m.idea, planned: m.planned, actual: m.actual })));
 
   constructor() {
+    void this.ai.loadScores(); // R7: recommendations and priorities
     effect(() => {
       this.range();
       untracked(() => void this.load());
