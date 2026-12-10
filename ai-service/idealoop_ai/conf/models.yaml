@@ -41,8 +41,10 @@ profiles:
 
   hybrid:
     default:  { model: openai/gpt-5-mini, reasoning: low }
-    triage:   { model: ollama/qwen3:4b, fallback: openai/gpt-5-mini }
-    overlap:  { model: ollama/qwen3:4b, fallback: openai/gpt-5-mini }
+    # Fallbacks use the cloud profile's reasoning: gpt-5-mini's default (medium) can spend the whole output cap
+    # on reasoning and return nothing.
+    triage:   { model: ollama/qwen3:4b, fallback: openai/gpt-5-mini, fallback_reasoning: minimal }
+    overlap:  { model: ollama/qwen3:4b, fallback: openai/gpt-5-mini, fallback_reasoning: minimal }
     assess:   { model: openai/gpt-5-mini, reasoning: low }
     improve:  { model: openai/gpt-5-mini, reasoning: minimal }
     clarify:  { model: openai/gpt-5-mini, reasoning: low }
