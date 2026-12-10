@@ -1,12 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { AuthService } from '../../core/auth.service';
 import { IdeaStore } from '../../core/idea-store.service';
 import { ago } from '../../core/date';
 import { deptIcon, deptTone } from '../../core/format';
-import { descriptionOf, type Decision, type Idea, type IdeaStatus } from '../../core/models';
+import { descriptionOf, type Idea, type IdeaStatus } from '../../core/models';
 import { AvatarComponent, EmptyComponent, IconComponent, LoadingComponent, PillComponent } from '../../ui/ui';
-import { ideaScore } from '../ideas/idea-parts';
-import { DecisionDialogComponent } from './decision-dialog.component';
+import { AiService, scoreText, scoreValue } from '../../core/ai.service';
 
 type TabKey = 'pending' | 'revision' | 'approved' | 'rejected' | 'parked' | 'all';
 const TABS: Array<[TabKey, string, IdeaStatus[] | null]> = [
@@ -21,11 +21,11 @@ type Sort = 'newest' | 'score' | 'popular';
 let lastTab: TabKey = 'pending';
 let lastSort: Sort = 'newest';
 
-/** Reviewers' inbox: ideas by review state, with quick Approve / Reject. */
+/** Reviewers' inbox: ideas by review state. Decisions are made in the workspace, after reading the idea. */
 @Component({
   selector: 'app-review-queue',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, IconComponent, AvatarComponent, PillComponent, EmptyComponent, LoadingComponent, DecisionDialogComponent],
+  imports: [RouterLink, IconComponent, AvatarComponent, PillComponent, EmptyComponent, LoadingComponent],
   template: `
     <div class="page-head">
       <div class="row" style="gap: 14px">
@@ -34,7 +34,7 @@ let lastSort: Sort = 'newest';
       </div>
       <select class="select" style="width: 180px" aria-label="Sort" [value]="sort()" (change)="setSort($any($event.target).value)">
         <option value="newest">Newest first</option>
-        <option value="score">Highest AI score</option>
+        <option value="score">Highest priority</option>
         <option value="popular">Most supported</option>
       </select>
     </div>
@@ -53,11 +53,13 @@ let lastSort: Sort = 'newest';
           <div class="review-row">
             <span class="review-thumb" [class]="tone(i.department)"><svg [icon]="icon(i.department)"></svg></span>
             <div style="min-width: 0">
-              <div class="row gap-6 wrap"><a class="bold" [routerLink]="['/review', i.id]" style="color: var(--text); font-size: 15px">{{ i.title }}</a><span pill="status" [value]="i.status"></span></div>
+              <div class="row gap-6 wrap"><a class="bold" [routerLink]="['/review', i.id]" style="color: var(--text); font-size: 15px">{{ i.title }}</a><span pill="status" [value]="i.status"></span>
+                @if (r.mine) { <span class="tag gray" data-tip="You can't decide on your own idea: another reviewer will.">Your idea</span> }
+              </div>
               <div class="small muted clamp-2 mt-4">{{ r.summary }}</div>
               <div class="row wrap gap-6 mt-8">
                 <span class="tag">{{ i.department }}</span>
-                <span class="tag gray row gap-4" data-tip="AI overall score"><svg icon="sparkles" class="sm"></svg> {{ r.score }}/10</span>
+                <span class="tag gray row gap-4" data-tip="AI priority score (0-100) and band"><svg icon="sparkles" class="sm"></svg> {{ r.score }}</span>
                 <span class="xs muted row gap-4"><svg icon="thumbs_up" class="sm"></svg> {{ i.likedBy.length }} · <svg icon="message" class="sm"></svg> {{ i.comments.length }}</span>
               </div>
             </div>
@@ -67,11 +69,7 @@ let lastSort: Sort = 'newest';
               <div class="xs muted mt-4">{{ ago(i.submittedAt) }}</div>
             </div>
             <div class="row gap-6">
-              <a class="btn sm" [routerLink]="['/review', i.id]"><svg icon="eye" class="sm"></svg> View</a>
-              @if (i.status === 'Submitted' || i.status === 'Under Review') {
-                <button type="button" class="btn sm success" (click)="decide(i, 'Approved')">Approve</button>
-                <button type="button" class="btn sm danger" (click)="decide(i, 'Rejected')">Reject</button>
-              }
+              <a class="btn sm" [routerLink]="['/review', i.id]"><svg icon="eye" class="sm"></svg> Open</a>
             </div>
           </div>
         } @empty {
@@ -79,18 +77,15 @@ let lastSort: Sort = 'newest';
         }
       }
     </div>
-
-    @if (deciding(); as d) {
-      <app-decision-dialog [ideaId]="d.id" [decision]="d.decision" (closed)="deciding.set(null)" />
-    }
   `,
 })
 export class ReviewQueueComponent {
   protected readonly store = inject(IdeaStore);
+  private readonly auth = inject(AuthService);
+  private readonly ai = inject(AiService);
   protected readonly tabs = TABS;
   protected readonly tab = signal<TabKey>(lastTab);
   protected readonly sort = signal<Sort>(lastSort);
-  protected readonly deciding = signal<{ id: string; decision: Decision } | null>(null);
   protected readonly ago = ago;
   protected readonly tone = deptTone;
   protected readonly icon = deptIcon;
@@ -102,15 +97,20 @@ export class ReviewQueueComponent {
 
   protected readonly rows = computed(() => {
     const st = TABS.find((t) => t[0] === this.tab())![2];
+    const scores = this.ai.scores();
     const list = this.store
       .shared()
       .filter((i) => !st || st.includes(i.status))
-      .map((idea) => ({ idea, score: ideaScore(idea), summary: descriptionOf(idea) }));
+      .map((idea) => ({ idea, score: scoreText(scores[idea.id]), rank: scoreValue(scores[idea.id]), summary: descriptionOf(idea), mine: this.isMine(idea) }));
     const newest = (a: { idea: Idea }, b: { idea: Idea }) => b.idea.submittedAt.localeCompare(a.idea.submittedAt) || b.idea.id.localeCompare(a.idea.id);
-    if (this.sort() === 'score') return list.sort((a, b) => b.score - a.score || newest(a, b));
+    if (this.sort() === 'score') return list.sort((a, b) => b.rank - a.rank || newest(a, b));
     if (this.sort() === 'popular') return list.sort((a, b) => b.idea.likedBy.length - a.idea.likedBy.length || newest(a, b));
     return list.sort(newest);
   });
+
+  constructor() {
+    void this.ai.loadScores(true); // R2: fresh scores whenever the queue opens
+  }
 
   protected setTab(t: TabKey): void {
     lastTab = t;
@@ -122,7 +122,7 @@ export class ReviewQueueComponent {
     this.sort.set(s);
   }
 
-  protected decide(i: Idea, decision: Decision): void {
-    this.deciding.set({ id: i.id, decision });
+  private isMine(i: Idea): boolean {
+    return i.submittedBy.toLowerCase() === (this.auth.user()?.name ?? '').toLowerCase();
   }
 }

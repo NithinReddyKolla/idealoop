@@ -14,6 +14,7 @@ import time
 
 from fastapi import Depends, Header, HTTPException
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from .db import get_session  # also loads .env
 from .models import Idea, User
@@ -70,13 +71,21 @@ def _user_id(token: str) -> int | None:
         return None
 
 
-def current_user(authorization: str | None = Header(default=None), s: Session = Depends(get_session)) -> User:
-    """The logged-in user (401 if the token is missing, wrong or expired)."""
+def current_user(authorization: str | None = Header(default=None), x_acting_as: str | None = Header(default=None),
+                 s: Session = Depends(get_session)) -> User:
+    """The logged-in user (401 if the token is missing, wrong or expired).
+
+    "X-Acting-As: submitter" is sent by a reviewer account in My ideas mode: for this request it is treated as a
+    Submitter, so it gets the submitter's views and permissions. The header can only lower access, never raise it.
+    The role is changed in memory only (set_committed_value does not mark the row dirty, so it is never saved).
+    """
     token = (authorization or "").removeprefix("Bearer ").strip()
     uid = _user_id(token) if token else None
     user = s.get(User, uid) if uid else None
     if user is None or not user.is_active or user.role not in ROLES:
         raise HTTPException(401, "Please log in.", headers={"WWW-Authenticate": "Bearer"})
+    if (x_acting_as or "").strip().lower() == "submitter" and user.role != "Submitter":
+        set_committed_value(user, "role", "Submitter")
     return user
 
 

@@ -57,6 +57,7 @@ def start_review(code: str, background: BackgroundTasks, s: Session = Depends(ge
     by_reviewer = user.role in REVIEW_ROLES and idea.submitted_by_id != user.id
     message = "Review started" if by_reviewer else f"Submitted for final review (v{svc.revision(s, idea)})"
     svc.change_status(s, idea, "Under Review", user, message)
+    background.add_task(ai_client.start_priority_quietly, idea.code)  # C6: priority runs from Under Review on
     if by_reviewer:
         svc.notify(s, "idea", f"Your idea '{idea.title}' is now under review.", f"/ideas/{idea.code}", to=idea.submitter)
     else:
@@ -70,6 +71,8 @@ def decide(code: str, body: DecisionCreate, s: Session = Depends(get_session), u
     rationale = body.rationale.strip()
     if idea.status == "Draft":
         raise HTTPException(404, f"Idea {code} not found.")
+    if idea.submitted_by_id == user.id:
+        raise HTTPException(403, "You can't decide on your own idea. Another reviewer will review it.")
     if body.decision != "Approved" and not rationale:
         raise HTTPException(400, "Add a reviewer comment explaining this decision.")
     if idea.status == body.decision:

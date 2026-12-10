@@ -5,6 +5,8 @@ import { firstValueFrom } from 'rxjs';
 import { API_BASE } from './api.service';
 
 export type UserRole = 'Submitter' | 'Reviewer' | 'Admin';
+/** What a reviewer account is doing right now: reviewing, or submitting and tracking their own ideas. */
+export type WorkMode = 'review' | 'submit';
 export interface SessionUser {
   name: string;
   role: UserRole;
@@ -15,6 +17,15 @@ interface Session {
 }
 
 const KEY = 'ideasphere-session';
+const MODE_KEY = 'ideasphere-mode';
+
+function readMode(): WorkMode {
+  try {
+    return localStorage.getItem(MODE_KEY) === 'submit' ? 'submit' : 'review';
+  } catch {
+    return 'review';
+  }
+}
 
 function readSession(): Session | null {
   try {
@@ -34,9 +45,18 @@ export class AuthService {
 
   readonly user = computed(() => this.session()?.user ?? null);
   readonly token = computed(() => this.session()?.token ?? '');
-  /** Reviewers and the admin: they review, see every idea and manage projects (the admin also manages accounts). */
-  readonly isReviewer = computed(() => this.user()?.role === 'Reviewer' || this.user()?.role === 'Admin');
-  readonly isSubmitter = computed(() => this.user()?.role === 'Submitter');
+  /** The account may review (Reviewer or Admin role), whichever mode it is in. Use for permissions and the mode switch. */
+  readonly canReview = computed(() => this.user()?.role === 'Reviewer' || this.user()?.role === 'Admin');
+  /** Reviewer accounts work in one mode at a time; submitter accounts are always in 'submit'. */
+  private readonly chosenMode = signal<WorkMode>(readMode());
+  readonly mode = computed<WorkMode>(() => (this.canReview() ? this.chosenMode() : 'submit'));
+  /** Acting as a reviewer now: a reviewer account in Review mode. Screens use this to show reviewer views. */
+  readonly isReviewer = computed(() => this.canReview() && this.mode() === 'review');
+  /** Acting as a submitter now: a submitter account, or a reviewer account in My ideas mode. */
+  readonly isSubmitter = computed(() => !this.isReviewer());
+  /** A reviewer account in My ideas mode: the API is asked to treat it as a submitter (X-Acting-As). */
+  readonly actingAsSubmitter = computed(() => this.canReview() && this.mode() === 'submit');
+  /** The admin role; account pages show in Review mode only. */
   readonly isAdmin = computed(() => this.user()?.role === 'Admin');
 
   /** Logs in. With `allowed`, an account of another type is refused (the login page has one tab per type). */
@@ -60,10 +80,22 @@ export class AuthService {
     this.save(await firstValueFrom(this.http.post<Session>(`${API_BASE}/auth/demo`, { role })));
   }
 
+  /** Switches a reviewer account between Review mode and My ideas mode (no effect for submitter accounts). */
+  setMode(mode: WorkMode): void {
+    if (!this.canReview() || this.chosenMode() === mode) return;
+    this.chosenMode.set(mode);
+    try {
+      localStorage.setItem(MODE_KEY, mode);
+    } catch {
+      /* storage unavailable: the mode lasts until the page reloads */
+    }
+  }
+
   logout(): void {
     this.session.set(null);
     try {
       localStorage.removeItem(KEY);
+      localStorage.removeItem(MODE_KEY);
     } catch {
       /* storage unavailable */
     }
@@ -77,6 +109,13 @@ export class AuthService {
 
   private save(s: Session): void {
     this.session.set(s);
+    // Every sign-in starts in Review mode (submitter accounts ignore the mode).
+    this.chosenMode.set('review');
+    try {
+      localStorage.removeItem(MODE_KEY);
+    } catch {
+      /* storage unavailable */
+    }
     try {
       localStorage.setItem(KEY, JSON.stringify(s));
     } catch {
