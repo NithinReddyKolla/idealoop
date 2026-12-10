@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { filter } from 'rxjs';
-import { AuthService } from '../core/auth.service';
+import { AuthService, type WorkMode } from '../core/auth.service';
 import { IdeaStore } from '../core/idea-store.service';
 import { NotificationService } from '../core/notifications.service';
 import type { AppNotification } from '../core/models';
@@ -26,7 +26,7 @@ const NAV: NavItem[] = [
   { path: '/reports', label: 'Reports', icon: 'chart', reviewer: true },
 ];
 
-/** Signed-in layout: navy sidebar, top bar (search, notifications, profile), page outlet and the AI assistant. */
+/** Signed-in layout: navy sidebar, top bar (notifications, profile), page outlet and the AI assistant. */
 @Component({
   selector: 'app-shell',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -36,6 +36,15 @@ const NAV: NavItem[] = [
       <aside class="sidebar" [class.open]="menuOpen()">
         <a class="brand" routerLink="/dashboard" style="color: inherit; text-decoration: none"><span class="brand-mark"><svg icon="bulb"></svg></span>IdeaSphere</a>
         <a class="btn primary block mb-16" routerLink="/ideas/new" (click)="menuOpen.set(false)"><svg icon="plus"></svg> Submit Idea</a>
+        @if (auth.canReview()) {
+          <div class="mode-switch" role="radiogroup" aria-label="Work mode">
+            <button type="button" role="radio" [class.active]="auth.mode() === 'review'" [attr.aria-checked]="auth.mode() === 'review'" (click)="switchMode('review')"><svg icon="clipboard" class="sm"></svg> Reviewing</button>
+            <button type="button" role="radio" [class.active]="auth.mode() === 'submit'" [attr.aria-checked]="auth.mode() === 'submit'" (click)="switchMode('submit')"><svg icon="bulb" class="sm"></svg> My ideas</button>
+          </div>
+          @if (auth.actingAsSubmitter()) {
+            <div class="mode-note">You see the app as an employee does: no scores, your own ideas.</div>
+          }
+        }
         <nav class="nav" aria-label="Main">
           @for (n of nav(); track n.path) {
             <a [routerLink]="n.path" routerLinkActive="active" (click)="menuOpen.set(false)">
@@ -100,12 +109,15 @@ const NAV: NavItem[] = [
       </div>
     </div>
 
-    @if (assistantOpen()) {
-      <app-assistant [ideaId]="currentIdea()" (closed)="assistantOpen.set(false)" />
+    <!-- The review workspace has the assistant inline ("Ask AI about this idea"), so the floating one is hidden there. -->
+    @if (!inWorkspace()) {
+      @if (assistantOpen()) {
+        <app-assistant [ideaId]="currentIdea()" (closed)="assistantOpen.set(false)" />
+      }
+      <button type="button" class="fab" aria-label="Open AI assistant" data-tip="Ask the IdeaSphere AI assistant" (click)="assistantOpen.set(!assistantOpen())">
+        <svg icon="sparkles"></svg>
+      </button>
     }
-    <button type="button" class="fab" aria-label="Open AI assistant" data-tip="Ask the IdeaSphere AI assistant" (click)="assistantOpen.set(!assistantOpen())">
-      <svg icon="sparkles"></svg>
-    </button>
     <app-confirm-host />
   `,
   host: { '(document:click)': 'closePopups()' },
@@ -119,7 +131,10 @@ export class ShellComponent {
   protected readonly nav = computed(() => NAV.filter((n) => !n.reviewer || this.auth.isReviewer()));
   protected readonly name = computed(() => this.auth.user()?.name ?? '');
   protected readonly firstName = computed(() => this.name().split(' ')[0]);
-  protected readonly roleLabel = computed(() => ({ Reviewer: 'Reviewer', Submitter: 'Employee' })[this.auth.user()?.role ?? 'Submitter']);
+  protected readonly roleLabel = computed(() => {
+    const role = ({ Reviewer: 'Reviewer', Submitter: 'Employee' })[this.auth.user()?.role ?? 'Submitter'];
+    return this.auth.actingAsSubmitter() ? `${role} · My ideas` : role;
+  });
 
   protected readonly menuOpen = signal(false);
   protected readonly meOpen = signal(false);
@@ -127,6 +142,8 @@ export class ShellComponent {
   protected readonly assistantOpen = signal(false);
   /** IDEA-001 when an idea page is open (the assistant talks about it). */
   protected readonly currentIdea = signal<string | null>(null);
+  /** On /review/IDEA-…: the page has its own inline assistant. */
+  protected readonly inWorkspace = signal(false);
 
   constructor() {
     this.router.events
@@ -136,8 +153,17 @@ export class ShellComponent {
       )
       .subscribe((e) => {
         this.currentIdea.set(e.urlAfterRedirects.match(/IDEA-\d+/)?.[0] ?? null);
+        this.inWorkspace.set(/^\/review\/IDEA-\d+/.test(e.urlAfterRedirects));
         void this.notes.refresh();
       });
+  }
+
+  /** The sidebar switch: change mode and start at the dashboard, which shows the new mode's view. */
+  protected switchMode(mode: WorkMode): void {
+    if (this.auth.mode() === mode) return;
+    this.auth.setMode(mode);
+    this.menuOpen.set(false);
+    void this.router.navigateByUrl('/dashboard');
   }
 
   protected toggleMe(e: Event): void {

@@ -13,7 +13,9 @@ import {
 } from '@angular/core';
 import { DomSanitizer } from '@angular/platform-browser';
 import { ICONS } from './icon-paths';
+import { AuthService } from '../core/auth.service';
 import { avatarColor, initials } from '../core/format';
+import { statusLabel } from '../core/models';
 
 /** `<svg icon="bulb" class="sm">`: a line icon from the constant set in icon-paths.ts. */
 @Component({
@@ -62,7 +64,7 @@ const PILL_ICON: Record<string, string> = {
   selector: 'span[pill]',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [IconComponent],
-  template: `@if (ic(); as i) {<svg [icon]="i"></svg>}{{ value() }}`,
+  template: `@if (ic(); as i) {<svg [icon]="i"></svg>}{{ label() }}`,
   host: { '[class]': 'cls()' },
 })
 export class PillComponent {
@@ -70,6 +72,9 @@ export class PillComponent {
   readonly value = input.required<string>();
   protected readonly cls = computed(() => `pill ${PILL_PREFIX[this.pill()]}-${this.value().replace(/\s/g, '')}`);
   protected readonly ic = computed(() => (this.pill() === 'status' || this.pill() === 'health' ? PILL_ICON[this.value()] : undefined));
+  private readonly auth = inject(AuthService);
+  /** D4: submitters see friendly status names ("With committee"); the colour still follows the real status. */
+  protected readonly label = computed(() => (this.pill() === 'status' ? statusLabel(this.value(), this.auth.isReviewer()) : this.value()));
 }
 
 /** Centered icon and message for empty lists. Extra content (a button) can be projected. */

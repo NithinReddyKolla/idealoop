@@ -1,4 +1,3 @@
-@'
 node_modules
 .angular
 .vscode
@@ -18,4 +17,5 @@ venv
 **/*.sqlite
 **/*.sqlite3
 *.log
-'@ | Set-Content -Path .dockerignore -Encoding ascii
+ai-service/output
+docs

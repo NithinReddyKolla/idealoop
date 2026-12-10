@@ -12,6 +12,8 @@ export const MAX_DESCRIPTION_WORDS = 500;
 
 export interface FollowUpAnswer {
   kind: AnswerKind;
+  /** Set for answers to an AI question (one answer per question; saving again replaces it). */
+  questionId?: string | null;
   question: string;
   answer: string;
   askedAt: string;
@@ -43,6 +45,15 @@ export interface Metric {
   name: string;
   planned: number;
   actual: number;
+  /** "hours" metrics are worth money (D10); counts are not. */
+  unit?: string;
+}
+
+/** D10: one month's value of one metric. */
+export interface ImpactReading {
+  metricId: number;
+  period: string; // YYYY-MM
+  value: number;
 }
 
 export type ImpactPeriod = 'Demo month' | 'Q1 Pilot' | 'Full Rollout';
@@ -58,6 +69,33 @@ export interface Implementation {
   period: ImpactPeriod;
   milestones: Milestone[];
   metrics: Metric[];
+  readings?: ImpactReading[];
+  /** D10: the latest reported month, its hours and rupees, and the rupees of every month so far. */
+  impact?: { period: string; hours: number; inr: number; totalInr: number } | null;
+}
+
+export type TagFacet = 'type' | 'priority' | 'topic' | 'tech' | 'beneficiary';
+export const TAG_FACETS: Array<[TagFacet, string]> = [
+  ['type', 'Type'],
+  ['priority', 'Company priority'],
+  ['topic', 'Topic'],
+  ['tech', 'Technology'],
+  ['beneficiary', 'Who benefits'],
+];
+
+/** A tag on an idea. `ai` = suggested by AI Triage (replaced when it re-runs); author/reviewer = a person's choice. */
+export interface IdeaTag {
+  slug: string;
+  label: string;
+  facet: TagFacet;
+  source: 'ai' | 'author' | 'reviewer';
+}
+
+/** An entry of the fixed tag list. */
+export interface TagInfo {
+  slug: string;
+  label: string;
+  facet: TagFacet;
 }
 
 export interface Idea {
@@ -85,7 +123,11 @@ export interface Idea {
   decisionRationale: string;
   /** 1 + times the idea was adjusted and reshared with AI. */
   revision: number;
+  /** When the idea entered its current stage (Submitted + Under Review count as one: with the committee). */
+  stageSince?: string;
   implementation?: Implementation | null;
+  /** Active tags, AI-suggested and person-made (removed ones are not included). */
+  tags?: IdeaTag[];
 }
 
 export interface IdeaDraft {
@@ -97,6 +139,21 @@ export interface IdeaDraft {
 }
 
 /** One "Description" field holds problem and solution: it is stored in both (Problem is capped at 2000 characters). */
+/**
+ * D4: the status names submitters see; reviewers keep the internal names. The one place for this mapping (the
+ * status pill uses it). Other statuses read the same for everyone.
+ */
+export const SUBMITTER_STATUS: Record<string, string> = {
+  'Under Review': 'With committee',
+  'Needs Revision': 'Needs your changes',
+  Parked: 'On hold',
+  Rejected: 'Not taken forward',
+};
+
+export function statusLabel(status: string, reviewer: boolean): string {
+  return reviewer ? status : (SUBMITTER_STATUS[status] ?? status);
+}
+
 export function descriptionOf(idea: Pick<Idea, 'problem' | 'solution'>): string {
   const p = idea.problem.trim();
   const s = idea.solution.trim();

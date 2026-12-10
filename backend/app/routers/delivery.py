@@ -1,14 +1,16 @@
 """Implementation tracking on the reviewer Dashboard: the Delivery tracker and the impact metrics."""
 from decimal import Decimal
 
+from datetime import date, timedelta
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..auth import reviewer
+from ..auth import REVIEW_ROLES, current_user, reviewer
 from ..db import get_session
-from ..models import ImpactMetric, Milestone, User, utcnow
-from ..schemas import DeliveryUpdate, IdeaOut, MetricsUpdate
+from ..models import ImpactMetric, ImpactReading, Milestone, User, utcnow
+from ..schemas import DeliveryUpdate, IdeaOut, ImpactCheckIn, MetricsUpdate
 from .. import services as svc
 
 router = APIRouter(tags=["delivery"])
@@ -69,3 +71,46 @@ def save_metrics(code: str, body: MetricsUpdate, s: Session = Depends(get_sessio
     if changes:
         svc.log(s, idea, "MetricUpdated", "Impact metrics updated", user, data={"changes": changes, "period": body.period})
     return svc.respond(s, idea)
+
+
+
+def last_month() -> str:
+    return (date.today().replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+
+
+@router.post("/ideas/{code}/impact", response_model=list[IdeaOut])
+def report_impact(code: str, body: ImpactCheckIn, s: Session = Depends(get_session), user: User = Depends(current_user)):
+    """D10: the implementation owner (or a reviewer) reports one month's figures. Reporting a month again replaces it.
+    The newest month also becomes each metric's "actual", which the delivery tracker shows."""
+    idea = svc.get_idea(s, code)
+    impl = svc.get_implementation(s, idea)
+    if user.role not in REVIEW_ROLES and impl.owner_id != user.id:
+        raise HTTPException(403, "Only the implementation owner or a reviewer can report impact.")
+    if body.period > date.today().strftime("%Y-%m"):
+        raise HTTPException(400, "Impact can only be reported for this month or earlier.")
+    metrics = {m.id: m for m in s.scalars(select(ImpactMetric).where(ImpactMetric.idea_id == idea.id))}
+    changes = []
+    for v in body.values:
+        m = metrics.get(v.metric_id)
+        if m is None:
+            raise HTTPException(404, f"Metric {v.metric_id} is not part of {idea.code}.")
+        value = Decimal(str(round(v.value, 2)))
+        r = s.scalar(select(ImpactReading).where(ImpactReading.metric_id == m.id, ImpactReading.period == body.period))
+        if r is None:
+            s.add(ImpactReading(metric_id=m.id, period=body.period, value=value, note=body.note.strip(), reported_by_id=user.id))
+        else:
+            r.value, r.note, r.reported_by_id = value, body.note.strip(), user.id
+        newest = s.scalar(select(ImpactReading.period).where(ImpactReading.metric_id == m.id).order_by(ImpactReading.period.desc()).limit(1))
+        if newest is None or body.period >= newest:
+            m.actual_value, m.updated_at = value, utcnow()
+        changes.append(f"{m.name}: {value:g}")
+    svc.log(s, idea, "MetricUpdated", f"Impact reported for {body.period}", user,
+            data={"period": body.period, "changes": changes, "note": body.note.strip()})
+    return svc.respond(s, idea)
+
+
+@router.post("/impact/remind")
+def remind(s: Session = Depends(get_session), _: User = Depends(reviewer)):
+    """D10: ask every implementation owner for last month's figures now (also runs on the 1st of each month)."""
+    period = last_month()
+    return {"period": period, "sent": svc.remind_impact(s, period)}

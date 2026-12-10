@@ -2,11 +2,12 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal, type OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { AiService } from '../../core/ai.service';
 import { AuthService } from '../../core/auth.service';
 import { IdeaStore } from '../../core/idea-store.service';
 import { ToastService } from '../../core/toast.service';
 import { formatDateTime } from '../../core/date';
-import { DEPARTMENTS, MAX_DESCRIPTION_WORDS, descriptionOf, draftFrom, wordCount, type ActivityEntry, type Comment, type Idea } from '../../core/models';
+import { DEPARTMENTS, MAX_DESCRIPTION_WORDS, TAG_FACETS, descriptionOf, draftFrom, wordCount, type ActivityEntry, type Comment, type Idea, type IdeaTag } from '../../core/models';
 import { score10, scorecard, similarIdeas } from '../../core/scorecard';
 import { AvatarComponent, ConfirmService, IconComponent, ModalComponent } from '../../ui/ui';
 
@@ -125,6 +126,85 @@ export class SimilarListComponent {
   }
 }
 
+/** Tag chips. AI-suggested tags are marked; the author (or a reviewer) can remove any tag or add one from the list. */
+@Component({
+  selector: 'app-idea-tags',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [IconComponent],
+  template: `
+    @if (tags().length || canEdit()) {
+      <div class="row wrap gap-6" style="align-items: center">
+        @for (t of tags(); track t.slug) {
+          <span class="tag" [class.gray]="t.facet !== 'type'" [attr.data-tip]="tip(t)">
+            @if (t.source === 'ai') {
+              <svg icon="sparkles" class="sm"></svg>
+            }
+            {{ t.label }}
+            @if (canEdit()) {
+              <button type="button" class="tag-x" [attr.aria-label]="'Remove tag ' + t.label" [disabled]="busy()" (click)="remove(t.slug)">×</button>
+            }
+          </span>
+        }
+        @if (canEdit()) {
+          <select class="select tag-add" aria-label="Add a tag" [disabled]="busy()" (focus)="store.loadTags()" (change)="add($any($event.target))">
+            <option value="">+ Add tag</option>
+            @for (g of groups(); track g.facet) {
+              <optgroup [label]="g.label">
+                @for (t of g.tags; track t.slug) {
+                  <option [value]="t.slug">{{ t.label }}</option>
+                }
+              </optgroup>
+            }
+          </select>
+        }
+      </div>
+      @if (hasAi()) {
+        <div class="xs muted mt-4 row gap-4"><svg icon="sparkles" class="sm"></svg> AI suggested{{ canEdit() ? ': remove any that do not fit' : '' }}</div>
+      }
+    }
+  `,
+})
+export class IdeaTagsComponent {
+  readonly idea = input.required<Idea>();
+  readonly canEdit = input(false);
+  protected readonly store = inject(IdeaStore);
+  private readonly toast = inject(ToastService);
+  protected readonly busy = signal(false);
+
+  protected readonly tags = computed(() => this.idea().tags ?? []);
+  protected readonly hasAi = computed(() => this.tags().some((t) => t.source === 'ai'));
+  /** The tag list by facet, without tags the idea already has. */
+  protected readonly groups = computed(() => {
+    const have = new Set(this.tags().map((t) => t.slug));
+    return TAG_FACETS.map(([facet, label]) => ({
+      facet,
+      label,
+      tags: this.store.tagList().filter((t) => t.facet === facet && !have.has(t.slug)),
+    })).filter((g) => g.tags.length);
+  });
+
+  protected tip(t: IdeaTag): string {
+    const facet = TAG_FACETS.find(([f]) => f === t.facet)?.[1] ?? t.facet;
+    const by = t.source === 'ai' ? 'Suggested by AI' : t.source === 'author' ? 'Added by the author' : 'Added by a reviewer';
+    return `${facet}\n${by}`;
+  }
+
+  protected async add(select: HTMLSelectElement): Promise<void> {
+    const slug = select.value;
+    select.value = '';
+    if (!slug) return;
+    this.busy.set(true);
+    if (await this.store.addTag(this.idea().id, slug)) this.toast.show('Tag added');
+    this.busy.set(false);
+  }
+
+  protected async remove(slug: string): Promise<void> {
+    this.busy.set(true);
+    await this.store.removeTag(this.idea().id, slug);
+    this.busy.set(false);
+  }
+}
+
 /** Newest-first activity timeline. */
 @Component({
   selector: 'app-timeline',
@@ -237,7 +317,7 @@ export class CommentsComponent {
         </div>
         <div class="callout info full">
           <svg icon="sparkles" class="sm"></svg>
-          <span class="small">Resharing creates revision v{{ idea().revision + 1 }} and re-runs the AI evaluation.{{ idea().status === 'Needs Revision' ? ' The idea moves back to Submitted.' : '' }}</span>
+          <span class="small">Resharing creates revision v{{ idea().revision + 1 }} and re-runs the Claude review.{{ idea().status === 'Needs Revision' ? ' The idea moves back to Submitted.' : '' }}</span>
         </div>
       </form>
       <div footer>
@@ -252,6 +332,7 @@ export class EditIdeaComponent implements OnInit {
   readonly closed = output<void>();
   private readonly store = inject(IdeaStore);
   private readonly toast = inject(ToastService);
+  private readonly ai = inject(AiService);
 
   protected readonly departments = DEPARTMENTS;
   protected readonly max = MAX_DESCRIPTION_WORDS;
@@ -275,7 +356,8 @@ export class EditIdeaComponent implements OnInit {
     const change = await this.store.reviseIdea(this.idea().id, draftFrom(this.title(), this.department(), this.description()));
     this.busy.set(false);
     if (!change) return;
-    this.toast.show(`Reshared as v${this.store.byId(this.idea().id)?.revision ?? ''}: score ${score10(change.before)} → ${score10(change.after)}/10`);
+    this.ai.expect(this.idea().id); // the backend starts a new Claude review of the new revision
+    this.toast.show(`Reshared as v${this.store.byId(this.idea().id)?.revision ?? ''}: Claude is re-reviewing it.`);
     this.closed.emit();
   }
 }

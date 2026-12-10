@@ -1,6 +1,6 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { firstValueFrom, type Observable } from 'rxjs';
-import type { AnswerKind, Decision, Idea, IdeaDraft, NewProject, Person, Project, ProjectDetail } from './models';
+import type { AnswerKind, Decision, Idea, IdeaDraft, NewProject, Person, Project, ProjectDetail, TagInfo } from './models';
 import { QUESTIONS, scorecard, similarIdeas, suggestionsFor } from './scorecard';
 import { OVERLAP_AT } from './engine';
 import { Api, errorMessage, type DeliveryForm, type EvaluationSnapshot, type MetricsForm, type OverlapSnapshot } from './api.service';
@@ -119,6 +119,29 @@ export class IdeaStore {
     return saved ? saved[0].id : null;
   }
 
+  /** D1 autosave: creates the draft the first time, then updates it. Resolves to the draft's id. */
+  async saveDraft(draft: IdeaDraft, id: string | null): Promise<string | null> {
+    if (!id) return this.submitIdea(draft, true);
+    return (await this.reviseIdea(id, draft)) ? id : null;
+  }
+
+  /** D2: Draft -> Submitted; the backend starts the full AI review. */
+  async submitDraft(id: string): Promise<boolean> {
+    return !!(await this.send(this.api.submitDraft(id)));
+  }
+
+  /** Throws the author's own draft away (e.g. they added their input to an existing idea instead). */
+  async discardDraft(id: string): Promise<boolean> {
+    try {
+      await firstValueFrom(this.api.discardDraft(id)); // 204: no body, so not through call() (null = failure there)
+    } catch (e) {
+      this.toast.error(errorMessage(e));
+      return false;
+    }
+    this.list.update((list) => list.filter((i) => i.id !== id));
+    return true;
+  }
+
   /** An unsaved idea, for scoring the Submit form live. */
   preview(draft: IdeaDraft): Idea {
     return {
@@ -150,9 +173,11 @@ export class IdeaStore {
     return saved ? { before, after } : null;
   }
 
-  async answerFollowUp(id: string, kind: AnswerKind, answer: string): Promise<boolean> {
-    const question = kind === 'detail' ? 'Anything else reviewers should know?' : QUESTIONS[kind];
-    return !!(await this.send(this.api.answer(id, kind, question, answer)));
+  /** `question` is the text that was asked (e.g. Claude's clarifying question); defaults to the built-in one. */
+  /** Saves one answer. No AI review starts; the author clicks "Update my review" when ready. */
+  async answerFollowUp(id: string, kind: AnswerKind, answer: string, question?: string, questionId?: string): Promise<boolean> {
+    question ??= kind === 'detail' ? 'Anything else reviewers should know?' : QUESTIONS[kind];
+    return !!(await this.send(this.api.answer(id, kind, question, answer, questionId)));
   }
 
   /** Rescores with every answer so far and stores the new scorecard. Resolves to the score change. */
@@ -185,11 +210,42 @@ export class IdeaStore {
     return !!(await this.send(this.api.merge(id, otherId)));
   }
 
+  // ---------- tags ----------
+
+  /** The fixed tag list (loaded once, on first use). */
+  readonly tagList = signal<TagInfo[]>([]);
+  private tagsLoading = false;
+
+  async loadTags(): Promise<void> {
+    if (this.tagList().length || this.tagsLoading) return;
+    this.tagsLoading = true;
+    const tags = await this.call(this.api.tags());
+    if (tags) this.tagList.set(tags);
+    this.tagsLoading = false;
+  }
+
+  async addTag(id: string, slug: string): Promise<boolean> {
+    return !!(await this.send(this.api.addTag(id, slug)));
+  }
+
+  /** Removed tags stay removed: AI Triage will not add them back. */
+  async removeTag(id: string, slug: string): Promise<boolean> {
+    return !!(await this.send(this.api.removeTag(id, slug)));
+  }
+
   async addComment(id: string, text: string): Promise<boolean> {
     return !!(await this.send(this.api.comment(id, text)));
   }
 
   /** Moves the idea to Under Review: the author submits it for final review, or a reviewer starts the review. */
+  async withdraw(id: string): Promise<boolean> {
+    return !!(await this.send(this.api.withdraw(id)));
+  }
+
+  async reportImpact(id: string, body: { period: string; values: Array<{ metricId: number; value: number }>; note: string }): Promise<boolean> {
+    return !!(await this.send(this.api.reportImpact(id, body)));
+  }
+
   async startReview(id: string): Promise<boolean> {
     return !!(await this.send(this.api.startReview(id)));
   }
@@ -235,6 +291,11 @@ export class IdeaStore {
   // ---------- helpers ----------
 
   /** Runs an idea write and merges the returned ideas into state. */
+  /** Replaces an idea's answers (e.g. after the AI saved one in the conversation). */
+  setAnswers(id: string, answers: Idea['answers']): void {
+    this.list.update((list) => list.map((i) => (i.id === id ? { ...i, answers } : i)));
+  }
+
   private async send(request: Observable<Idea[]>): Promise<Idea[] | null> {
     const changed = await this.call(request);
     if (changed?.length) {

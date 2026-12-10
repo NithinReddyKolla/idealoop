@@ -1,11 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
+import { AiService, scoreText, scoreValue } from '../../core/ai.service';
 import { IdeaStore } from '../../core/idea-store.service';
 import { ago, formatDate } from '../../core/date';
-import { DEPARTMENTS, STATUS_OPTIONS, descriptionOf, type Idea } from '../../core/models';
+import { DEPARTMENTS, STATUS_OPTIONS, TAG_FACETS, descriptionOf, type Idea } from '../../core/models';
 import { AvatarComponent, EmptyComponent, IconComponent, LoadingComponent, PillComponent } from '../../ui/ui';
-import { ideaScore } from './idea-parts';
 
 type Sort = 'newest' | 'score';
 
@@ -17,14 +17,18 @@ interface Filters {
   mine: boolean;
   q: string;
   view: 'cards' | 'table';
+  /** A tag slug, or '' for all tags. */
+  tag: string;
 }
 
 /** Kept while the app is open, like the original. */
-let saved: Filters = { department: '', status: '', sort: 'newest', mine: false, q: '', view: 'cards' };
+let saved: Filters = { department: '', status: '', sort: 'newest', mine: false, q: '', view: 'cards', tag: '' };
 
 interface Row {
   idea: Idea;
-  score: number;
+  /** Reviewers: the AI priority as text ("68 · P2") and its sort value. */
+  score: string;
+  rank: number;
   comments: number;
   summary: string;
   project: string;
@@ -60,7 +64,17 @@ interface Row {
         </select>
         <select class="select" style="width: 160px" aria-label="Sort" [value]="f().sort" (change)="set({ sort: $any($event.target).value })">
           <option value="newest">Newest first</option>
-          <option value="score">Highest AI score</option>
+          @if (reviewer()) { <option value="score">Highest priority</option> }
+        </select>
+        <select class="select" style="width: 180px" aria-label="Tag" [value]="f().tag" (focus)="store.loadTags()" (change)="set({ tag: $any($event.target).value })">
+          <option value="">All tags</option>
+          @for (g of tagGroups(); track g.facet) {
+            <optgroup [label]="g.label">
+              @for (t of g.tags; track t.slug) {
+                <option [value]="t.slug" [selected]="t.slug === f().tag">{{ t.label }}</option>
+              }
+            </optgroup>
+          }
         </select>
         <label class="row small bold" style="gap: 6px; cursor: pointer"><input type="checkbox" [checked]="f().mine" (change)="set({ mine: $any($event.target).checked })" /> My ideas</label>
         <div class="search grow" style="max-width: 320px">
@@ -87,9 +101,16 @@ interface Row {
           <div class="card clickable idea-card" role="link" tabindex="0" (click)="open(r.idea)" (keydown.enter)="open(r.idea)">
             <div class="row between top"><h4 class="clamp-2">{{ r.idea.title }}</h4><span pill="status" [value]="r.idea.status"></span></div>
             <div class="small muted clamp-3">{{ r.summary }}</div>
+            @if (r.idea.tags?.length) {
+              <div class="row wrap gap-4 mt-8">
+                @for (t of r.idea.tags!.slice(0, 3); track t.slug) {
+                  <span class="tag" [class.gray]="t.facet !== 'type'">{{ t.label }}</span>
+                }
+              </div>
+            }
             <div class="row wrap gap-6">
               <span class="tag">{{ r.idea.department }}</span>
-              <span class="tag gray">AI {{ r.score }}/10</span>
+              @if (reviewer()) { <span class="tag gray" data-tip="AI priority score (0-100) and band">{{ r.score }}</span> }
               @if (r.project) {
                 <span class="tag row gap-4" style="background: #f1edff; color: #6a4ce2"><svg icon="rocket" class="sm"></svg> {{ r.project }}</span>
               }
@@ -106,7 +127,7 @@ interface Row {
       <div class="card flush">
         <div class="table-wrap">
           <table class="table">
-            <thead><tr><th>Idea</th><th>Department</th><th>Author</th><th>Status</th><th>AI score</th><th>Comments</th><th>Submitted</th></tr></thead>
+            <thead><tr><th>Idea</th><th>Department</th><th>Author</th><th>Status</th>@if (reviewer()) {<th>Priority</th>}<th>Comments</th><th>Submitted</th></tr></thead>
             <tbody>
               @for (r of rows(); track r.idea.id) {
                 <tr class="click" (click)="open(r.idea)">
@@ -114,7 +135,7 @@ interface Row {
                   <td><span class="tag">{{ r.idea.department }}</span></td>
                   <td><div class="row" style="gap: 8px"><span [avatar]="r.idea.submittedBy" class="sm"></span><span class="small nowrap">{{ r.idea.submittedBy }}</span></div></td>
                   <td><span pill="status" [value]="r.idea.status"></span></td>
-                  <td class="bold">{{ r.score }}</td>
+                  @if (reviewer()) { <td class="bold">{{ r.score }}</td> }
                   <td class="small nowrap"><span class="row gap-4"><svg icon="message" class="sm"></svg> {{ r.comments }}</span></td>
                   <td class="small muted nowrap">{{ formatDate(r.idea.submittedAt) }}</td>
                 </tr>
@@ -129,13 +150,20 @@ interface Row {
 export class LibraryComponent {
   protected readonly store = inject(IdeaStore);
   private readonly auth = inject(AuthService);
+  private readonly ai = inject(AiService);
+  /** Reviewers only (route guard); the score columns still check, in case the route opens up again. */
+  protected readonly reviewer = this.auth.isReviewer;
   private readonly router = inject(Router);
 
   protected readonly departments = DEPARTMENTS;
   protected readonly statuses = STATUS_OPTIONS;
   protected readonly ago = ago;
   protected readonly formatDate = formatDate;
-  protected readonly f = signal<Filters>(saved);
+  protected readonly f = signal<Filters>({ ...saved, tag: saved.tag ?? '' });
+  /** Tags in use on the visible ideas first; the full list once loaded. */
+  protected readonly tagGroups = computed(() =>
+    TAG_FACETS.map(([facet, label]) => ({ facet, label, tags: this.store.tagList().filter((t) => t.facet === facet) })).filter((g) => g.tags.length),
+  );
 
   protected readonly rows = computed<Row[]>(() => {
     const f = this.f();
@@ -147,29 +175,26 @@ export class LibraryComponent {
     else if (f.status && f.status !== 'Draft') list = list.filter((i) => i.status === f.status);
     if (f.department) list = list.filter((i) => i.department === f.department);
     if (f.mine) list = list.filter((i) => i.submittedBy.toLowerCase() === me);
+    if (f.tag) list = list.filter((i) => (i.tags ?? []).some((t) => t.slug === f.tag));
     if (q) list = list.filter((i) => [i.id, i.title, i.problem, i.solution, i.submittedBy, i.department].some((x) => x.toLowerCase().includes(q)));
+    const scores = this.ai.scores();
     const rows = list.map((idea) => ({
       idea,
-      score: this.scoreOf(idea),
+      score: scoreText(scores[idea.id]),
+      rank: scoreValue(scores[idea.id]),
       comments: idea.comments.length,
       summary: descriptionOf(idea),
       project: projects.find((p) => p.ideaIds.includes(idea.id))?.id ?? '',
     }));
     const newest = (a: Row, b: Row) => b.idea.submittedAt.localeCompare(a.idea.submittedAt) || b.idea.id.localeCompare(a.idea.id);
-    if (f.sort === 'score') return rows.sort((a, b) => b.score - a.score || newest(a, b));
+    if (f.sort === 'score') return rows.sort((a, b) => b.rank - a.rank || newest(a, b));
     return rows.sort(newest);
   });
 
-  /** Scores are recomputed only when an idea object changes. */
-  private readonly scores = new WeakMap<Idea, number>();
-  private scoreOf(idea: Idea): number {
-    let s = this.scores.get(idea);
-    if (s === undefined) this.scores.set(idea, (s = ideaScore(idea)));
-    return s;
-  }
-
   constructor() {
+    void this.ai.loadScores(); // R2: reviewers see the AI priority (no-op for submitters)
     // Links from the dashboard set filters with ?mine=1&status=…&department=…
+    void this.store.loadTags();
     const qp = inject(ActivatedRoute).snapshot.queryParamMap;
     if (qp.keys.length) {
       this.set({ mine: qp.get('mine') === '1', status: qp.get('status') ?? '', department: qp.get('department') ?? '' });

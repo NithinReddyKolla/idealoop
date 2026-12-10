@@ -5,14 +5,15 @@ Every write returns the affected ideas in the same shape as GET /ideas.
 """
 import json
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from ..auth import current_user, ensure_owner, reviewer
+from ..auth import REVIEW_ROLES, current_user, ensure_owner, reviewer
 from ..db import get_session
-from ..models import Comment, Idea, IdeaAnswer, IdeaEvent, IdeaLike, User
+from ..models import Comment, Idea, IdeaAnswer, IdeaEvent, IdeaLike, IdeaRelation, User, utcnow
 from ..schemas import AnswerCreate, EvaluationIn, IdeaCreate, IdeaOut, IdeaRevise, LikeOut, RelationCreate
+from .. import ai_client
 from .. import services as svc
 
 router = APIRouter(prefix="/ideas", tags=["ideas"])
@@ -40,11 +41,14 @@ def get_idea(code: str, s: Session = Depends(get_session), user: User = Depends(
 
 
 @router.post("", response_model=list[IdeaOut], status_code=201)
-def submit_idea(body: IdeaCreate, s: Session = Depends(get_session), user: User = Depends(current_user)):
+def submit_idea(body: IdeaCreate, background: BackgroundTasks, s: Session = Depends(get_session),
+                user: User = Depends(current_user)):
     """Share for AI review (status Submitted), or "Save draft" (status Draft, visible only to the author)."""
     status = "Draft" if body.draft else "Submitted"
+    if not body.draft and not body.solution.strip():
+        raise HTTPException(400, "Describe what you would do.")
     idea = Idea(
-        title=body.title, department=body.department, problem=body.problem, solution=body.solution,
+        title=body.title.strip() or svc.UNTITLED, department=body.department, problem=body.problem, solution=body.solution,
         expected_impact=body.expected_impact, status=status, submitted_by_id=user.id,
     )
     s.add(idea)
@@ -75,27 +79,38 @@ def submit_idea(body: IdeaCreate, s: Session = Depends(get_session), user: User 
         svc.log(s, idea, "OverlapFlagged", f"AI flagged overlap with {other.code}", system)
         svc.log(s, other, "OverlapFlagged", f"AI flagged overlap with {idea.code}", system)
 
+    if not body.draft:
+        background.add_task(ai_client.start_review_quietly, idea.code)  # runs after the commit
     return svc.respond(s, idea, other)  # the new idea is always first
 
 
 EDITABLE = ("Draft", "Submitted", "Needs Revision", "Under Review", "Parked")
+# D2: the author can edit until a reviewer starts the review (Under Review); reviewers can refine later too.
+AUTHOR_EDITABLE = ("Draft", "Submitted", "Needs Revision")
 
 
 @router.put("/{code}", response_model=list[IdeaOut])
-def revise_idea(code: str, body: IdeaRevise, s: Session = Depends(get_session), user: User = Depends(current_user)):
+def revise_idea(code: str, body: IdeaRevise, background: BackgroundTasks, s: Session = Depends(get_session),
+                user: User = Depends(current_user)):
     """Adjust & reshare with AI: saves the new text as the next revision and stores the new scorecard.
     An idea sent back for revision returns to Submitted."""
     idea = _readable(s, code, user)
     ensure_owner(user, idea)
     if idea.status not in EDITABLE:
         raise HTTPException(409, f"{idea.code} is {idea.status} and can no longer be edited.")
+    if user.role not in REVIEW_ROLES and idea.status not in AUTHOR_EDITABLE:
+        raise HTTPException(409, f"{idea.code} is with the committee now, so it can no longer be edited.")
     edits = s.scalar(select(func.count()).select_from(IdeaEvent).where(
         IdeaEvent.idea_id == idea.id, IdeaEvent.event_type == "Edited")) or 0
-    idea.title, idea.problem, idea.solution = body.title, body.problem, body.solution
+    if idea.status != "Draft" and not body.solution.strip():
+        raise HTTPException(400, "Describe what you would do.")
+    idea.title = body.title.strip() or (idea.title if idea.title != svc.UNTITLED else svc.UNTITLED)
+    idea.problem, idea.solution = body.problem, body.solution
     idea.expected_impact = body.expected_impact
     if body.department:
         idea.department = body.department
-    svc.log(s, idea, "Edited", f"Adjusted & reshared with AI (v{edits + 2})", user)
+    if idea.status != "Draft":  # D1 autosave of a draft is not an "Adjusted & reshared" event
+        svc.log(s, idea, "Edited", f"Adjusted & reshared with AI (v{edits + 2})", user)
     if idea.status == "Needs Revision":
         svc.change_status(s, idea, "Submitted", user, "Revised idea resubmitted")
     if body.evaluation:
@@ -103,15 +118,54 @@ def revise_idea(code: str, body: IdeaRevise, s: Session = Depends(get_session), 
         if body.evaluation.answer_count > answers:
             raise HTTPException(400, f"answerCount {body.evaluation.answer_count} is more than the {answers} answers saved.")
         svc.save_evaluation(s, idea, body.evaluation)
+    if idea.status != "Draft":  # C7: saving a draft starts nothing; Adjust & reshare starts a full review
+        background.add_task(ai_client.start_review_quietly, idea.code)
     return svc.respond(s, idea)
+
+
+@router.post("/{code}/submit", response_model=list[IdeaOut])
+def submit_draft(code: str, background: BackgroundTasks, s: Session = Depends(get_session), user: User = Depends(current_user)):
+    """D2: the one Submit button. Draft -> Submitted; the full AI review starts (it reads the draft's answers)."""
+    idea = _readable(s, code, user)
+    ensure_owner(user, idea)
+    if idea.status != "Draft":
+        raise HTTPException(409, f"{idea.code} is already {idea.status}.")
+    if not idea.problem.strip() or not idea.solution.strip():
+        raise HTTPException(400, "Describe the problem and what you would do before submitting.")
+    idea.submitted_at = utcnow()
+    svc.change_status(s, idea, "Submitted", user, "Idea submitted for AI review (v1)")
+    svc.notify(s, "idea", f"New idea submitted: {idea.title}.", f"/review/{idea.code}", reviewers=True)
+    background.add_task(ai_client.start_review_quietly, idea.code)  # runs after the commit
+    return svc.respond(s, idea)
+
+
+@router.delete("/{code}", status_code=204)
+def discard_draft(code: str, s: Session = Depends(get_session), user: User = Depends(current_user)):
+    """D1 "Add my input to IDEA-xxx instead": the author's own draft is discarded. Shared ideas cannot be deleted."""
+    idea = _readable(s, code, user)
+    if idea.submitted_by_id != user.id or idea.status != "Draft":
+        raise HTTPException(409, "Only your own drafts can be discarded.")
+    if s.scalar(select(func.count()).select_from(IdeaRelation).where(
+            (IdeaRelation.idea_a_id == idea.id) | (IdeaRelation.idea_b_id == idea.id))):
+        raise HTTPException(409, "This draft is linked to another idea and cannot be discarded.")
+    s.execute(delete(Idea).where(Idea.id == idea.id))  # answers, tags, events, evaluations cascade in the database
+    s.commit()
 
 
 @router.post("/{code}/answers", response_model=list[IdeaOut], status_code=201)
 def answer_follow_up(code: str, body: AnswerCreate, s: Session = Depends(get_session), user: User = Depends(current_user)):
+    """Save one answer. No AI review starts (C7): the author batches answers, then clicks "Update my review".
+    An answer to an AI question (questionId) replaces that question's earlier answer."""
     idea = _readable(s, code, user)
     ensure_owner(user, idea)
-    seq = (s.scalar(select(func.max(IdeaAnswer.seq)).where(IdeaAnswer.idea_id == idea.id)) or 0) + 1
-    s.add(IdeaAnswer(idea_id=idea.id, seq=seq, kind=body.kind, question=body.question, answer=body.answer))
+    existing = (s.scalar(select(IdeaAnswer).where(IdeaAnswer.idea_id == idea.id, IdeaAnswer.question_id == body.question_id))
+                if body.question_id else None)
+    if existing is not None:
+        existing.answer, existing.answered_at = body.answer, utcnow()
+    else:
+        seq = (s.scalar(select(func.max(IdeaAnswer.seq)).where(IdeaAnswer.idea_id == idea.id)) or 0) + 1
+        s.add(IdeaAnswer(idea_id=idea.id, seq=seq, kind=body.kind, question_id=body.question_id,
+                         question=body.question, answer=body.answer))
     return svc.respond(s, idea)
 
 
@@ -179,3 +233,20 @@ def merge_into(code: str, body: RelationCreate, s: Session = Depends(get_session
     if idea.submitted_by_id != user.id:
         svc.notify(s, "idea", f"Your idea '{idea.title}' was merged into {other.code}.", f"/ideas/{idea.code}", to=idea.submitter)
     return svc.respond(s, idea, other)
+
+
+WITHDRAWABLE = ("Submitted", "Under Review", "Needs Revision")
+
+
+@router.post("/{code}/withdraw", response_model=list[IdeaOut])
+def withdraw(code: str, s: Session = Depends(get_session), user: User = Depends(current_user)):
+    """D7: only the author, and only while the idea is with the committee or waiting for their changes."""
+    idea = _readable(s, code, user)
+    if idea.submitted_by_id != user.id:
+        raise HTTPException(403, "Only the author can withdraw an idea.")
+    if idea.status not in WITHDRAWABLE:
+        raise HTTPException(409, f"{idea.code} cannot be withdrawn while it is {idea.status}.")
+    svc.change_status(s, idea, "Parked", user, "Withdrawn by author", data={"reason": "Withdrawn by author"})
+    idea.decision_rationale = "Withdrawn by author"
+    svc.notify(s, "idea", f"'{idea.title}' was withdrawn by its author.", f"/review/{idea.code}", reviewers=True)
+    return svc.respond(s, idea)

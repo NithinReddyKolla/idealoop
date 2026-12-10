@@ -22,6 +22,7 @@ class Camel(BaseModel):
 
 class AnswerOut(Camel):
     kind: AnswerKind
+    question_id: str | None = None
     question: str
     answer: str
     asked_at: str
@@ -53,6 +54,21 @@ class MetricOut(Camel):
     name: str
     planned: float
     actual: float
+    unit: str = ""
+
+
+class ReadingOut(Camel):
+    metric_id: int
+    period: str  # YYYY-MM
+    value: float
+
+
+class ImpactOut(Camel):
+    """D10: the latest month's figures and the money they are worth (hours x IMPACT_INR_PER_HOUR)."""
+    period: str
+    hours: float
+    inr: float
+    total_inr: float  # every month reported so far
 
 
 class ImplementationOut(Camel):
@@ -63,6 +79,27 @@ class ImplementationOut(Camel):
     period: str
     milestones: list[MilestoneOut]
     metrics: list[MetricOut]
+    readings: list[ReadingOut] = []
+    impact: ImpactOut | None = None
+
+
+class ImpactValueIn(Camel):
+    metric_id: int
+    value: float = Field(ge=0, le=1_000_000)
+
+
+class ImpactCheckIn(Camel):
+    """D10: one number per metric for one month, plus an optional note."""
+    period: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    values: list[ImpactValueIn] = Field(min_length=1, max_length=10)
+    note: str = Field(default="", max_length=500)
+
+
+class TagOut(Camel):
+    slug: str
+    label: str
+    facet: str
+    source: Literal["ai", "author", "reviewer"]
 
 
 class IdeaOut(Camel):
@@ -84,7 +121,9 @@ class IdeaOut(Camel):
     liked_by: list[str] = []  # names of the people who support the idea
     decision_rationale: str = ""
     revision: int = 1  # 1 + times the author adjusted and reshared the idea with AI
+    stage_since: str = ""  # when it entered its current stage (Submitted + Under Review = one stage, with the committee)
     implementation: ImplementationOut | None = None
+    tags: list[TagOut] = []  # active tags, without ones a person removed
 
 
 # ---------- requests ----------
@@ -115,10 +154,10 @@ class OverlapIn(Camel):
 
 
 class IdeaCreate(Camel):
-    title: str = Field(min_length=1, max_length=200)
+    title: str = Field(default="", max_length=200)  # D1: optional; Triage suggests one
     department: Department
     problem: str = Field(default="", max_length=2000)
-    solution: str = Field(min_length=1, max_length=4000)
+    solution: str = Field(default="", max_length=4000)  # an autosaved draft may not have it yet
     expected_impact: str = Field(default="", max_length=1000)
     draft: bool = False  # "Save draft": only the author sees it until they submit it for final review
     evaluation: EvaluationIn | None = None
@@ -128,9 +167,9 @@ class IdeaCreate(Camel):
 class IdeaRevise(Camel):
     """Author's adjusted idea ("Adjust idea & reshare with AI"), with the engine's new scorecard."""
 
-    title: str = Field(min_length=1, max_length=200)
+    title: str = Field(default="", max_length=200)
     problem: str = Field(default="", max_length=2000)
-    solution: str = Field(min_length=1, max_length=4000)
+    solution: str = Field(default="", max_length=4000)  # a draft being autosaved may still be incomplete
     expected_impact: str = Field(default="", max_length=1000)
     department: Department | None = None
     evaluation: EvaluationIn | None = None
@@ -138,6 +177,7 @@ class IdeaRevise(Camel):
 
 class AnswerCreate(Camel):
     kind: AnswerKind
+    question_id: str | None = Field(default=None, max_length=20)  # an AI question (C8): saving again replaces the answer
     question: str = Field(min_length=1, max_length=500)
     answer: str = Field(min_length=1, max_length=2000)
 

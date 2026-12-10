@@ -20,6 +20,7 @@ import type {
   ProjectHealth,
   ProjectStatus,
   Reports,
+  TagInfo,
   TaskStatus,
 } from './models';
 
@@ -112,8 +113,8 @@ export class Api {
   revise(id: string, body: IdeaDraft & { evaluation: EvaluationSnapshot }): Observable<Idea[]> {
     return this.http.put<Idea[]>(`${this.base}/ideas/${id}`, body);
   }
-  answer(id: string, kind: AnswerKind, question: string, answer: string): Observable<Idea[]> {
-    return this.http.post<Idea[]>(`${this.base}/ideas/${id}/answers`, { kind, question, answer });
+  answer(id: string, kind: AnswerKind, question: string, answer: string, questionId?: string): Observable<Idea[]> {
+    return this.http.post<Idea[]>(`${this.base}/ideas/${id}/answers`, { kind, question, answer, questionId });
   }
   saveEvaluation(id: string, evaluation: EvaluationSnapshot): Observable<Idea[]> {
     return this.http.post<Idea[]>(`${this.base}/ideas/${id}/evaluations`, evaluation);
@@ -127,8 +128,23 @@ export class Api {
   merge(id: string, otherId: string): Observable<Idea[]> {
     return this.http.post<Idea[]>(`${this.base}/ideas/${id}/merge`, { otherId });
   }
+  /** D2: the one Submit button (Draft -> Submitted). */
+  submitDraft(id: string): Observable<Idea[]> {
+    return this.http.post<Idea[]>(`${this.base}/ideas/${id}/submit`, {});
+  }
+  discardDraft(id: string): Observable<void> {
+    return this.http.delete<void>(`${this.base}/ideas/${id}`);
+  }
   comment(id: string, text: string): Observable<Idea[]> {
     return this.http.post<Idea[]>(`${this.base}/ideas/${id}/comments`, { text });
+  }
+  /** D7: the author withdraws the idea (it becomes Parked, "Withdrawn by author"). */
+  withdraw(id: string): Observable<Idea[]> {
+    return this.http.post<Idea[]>(`${this.base}/ideas/${id}/withdraw`, {});
+  }
+  /** D10: one month's impact figures. */
+  reportImpact(id: string, body: { period: string; values: Array<{ metricId: number; value: number }>; note: string }): Observable<Idea[]> {
+    return this.http.post<Idea[]>(`${this.base}/ideas/${id}/impact`, body);
   }
   startReview(id: string): Observable<Idea[]> {
     return this.http.post<Idea[]>(`${this.base}/ideas/${id}/start-review`, {});
@@ -141,6 +157,17 @@ export class Api {
   }
   saveMetrics(id: string, form: MetricsForm): Observable<Idea[]> {
     return this.http.put<Idea[]>(`${this.base}/ideas/${id}/metrics`, form);
+  }
+
+  // ---------- tags ----------
+  tags(): Observable<TagInfo[]> {
+    return this.http.get<TagInfo[]>(`${this.base}/tags`);
+  }
+  addTag(id: string, slug: string): Observable<Idea[]> {
+    return this.http.post<Idea[]>(`${this.base}/ideas/${id}/tags`, { slug });
+  }
+  removeTag(id: string, slug: string): Observable<Idea[]> {
+    return this.http.delete<Idea[]>(`${this.base}/ideas/${id}/tags/${encodeURIComponent(slug)}`);
   }
 
   // ---------- projects ----------
