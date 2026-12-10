@@ -34,19 +34,19 @@ const AUTOSAVE_MS = 2500;
       <form class="card" novalidate (ngSubmit)="submit()">
         <div class="form-grid">
           <div class="field full">
-            <label for="problem">What's the problem? <span class="req">*</span></label>
+            <label for="problem">Problem statement <span class="req">*</span></label>
             <textarea class="textarea" id="problem" name="problem" rows="3" maxlength="2000"
                       placeholder="e.g. QA engineers overwrite each other's staging deployments during regression runs, losing about 5 hours a week."
                       [class.invalid]="tried() && !problem().trim()" [ngModel]="problem()" (ngModelChange)="problem.set($event)"></textarea>
           </div>
           <div class="field full">
-            <label for="solution">What would you do? <span class="req">*</span></label>
+            <label for="solution">Proposed solution <span class="req">*</span></label>
             <textarea class="textarea" id="solution" name="solution" rows="4" maxlength="4000"
                       placeholder="e.g. A Teams bot that books a staging environment for 2 hours and releases it automatically when idle."
                       [class.invalid]="tried() && !solution().trim()" [ngModel]="solution()" (ngModelChange)="solution.set($event)"></textarea>
           </div>
           <div class="field full">
-            <label for="impact">How would we know it worked? <span class="muted small">(optional)</span></label>
+            <label for="impact">Expected impact <span class="muted small">(optional)</span></label>
             <input class="input" id="impact" name="impact" maxlength="1000"
                    placeholder="e.g. No overwritten deployments; about 5 hours a week saved across 4 squads."
                    [ngModel]="impact()" (ngModelChange)="impact.set($event)" />
@@ -66,6 +66,10 @@ const AUTOSAVE_MS = 2500;
                 <option [value]="d">{{ d }}</option>
               }
             </select>
+            @if (deptGuide(); as g) {
+              <span class="hint row top gap-4"><svg icon="bulb" class="sm" style="flex: none; margin-top: 2px"></svg>
+                <span>{{ g.name }} ideas usually aim at {{ g.focus }}. For example: <i>{{ g.example }}</i></span></span>
+            }
           </div>
         </div>
         <hr class="sep" style="margin: 20px 0 16px" />
@@ -170,6 +174,8 @@ export class SubmitIdeaComponent implements OnDestroy {
   protected readonly impact = signal('');
   protected readonly title = signal('');
   protected readonly department = signal(DEPARTMENTS[0]);
+  /** The department's focus and example idea, from the team's department question banks. */
+  protected readonly deptGuide = computed(() => this.ai.departmentGuides()[this.department()] ?? null);
   protected readonly busy = signal(false);
   protected readonly tried = signal(false);
   protected readonly checking = signal(false);
@@ -203,14 +209,15 @@ export class SubmitIdeaComponent implements OnDestroy {
   protected readonly checks = computed(() => {
     const text = `${this.problem()} ${this.solution()} ${this.impact()}`;
     return [
-      { label: 'The problem: who has it and how often', ok: wordCount(this.problem()) >= 8 },
-      { label: 'What you would do, concretely', ok: wordCount(this.solution()) >= 8 },
-      { label: 'A measurable outcome (hours, %, ₹)', ok: /\d/.test(text) && /(hour|%|₹|rs|lakh|day|week|month|minute|cost|save)/i.test(text) },
+      { label: 'Problem statement: who has it and how often', ok: wordCount(this.problem()) >= 8 },
+      { label: 'Proposed solution: specific enough to estimate', ok: wordCount(this.solution()) >= 8 },
+      { label: 'Expected impact: a measurable result (hours, %, ₹)', ok: /\d/.test(text) && /(hour|%|₹|rs|lakh|day|week|month|minute|cost|save)/i.test(text) },
       { label: 'Checked with the AI', ok: !!this.triage() },
     ];
   });
 
   constructor() {
+    void this.ai.loadDepartmentGuides();
     // Autosave (D1) and the live similar-ideas check (C5), once the form has settled.
     effect(() => {
       const d = this.settled();
