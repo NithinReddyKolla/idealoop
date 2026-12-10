@@ -21,7 +21,7 @@ AI = "IdeaLoop AI"
 # The review workflow. The database does not enforce this: every status change must go through change_status().
 # Approved and Needs Revision are reached through Under Review (decide() records that step when it is skipped).
 ALLOWED: dict[str, set[str]] = {
-    "Draft": {"Under Review"},
+    "Draft": {"Submitted", "Under Review"},  # D2: Submit moves a draft to Submitted
     "Submitted": {"Under Review", "Rejected", "Parked"},
     "Under Review": {"Approved", "Needs Revision", "Rejected", "Parked"},
     "Needs Revision": {"Submitted", "Under Review", "Rejected", "Parked"},
@@ -31,6 +31,8 @@ ALLOWED: dict[str, set[str]] = {
 }
 
 LINKED_STATUSES = ("Linked", "MergeProposed", "Merged")
+# D1: the title is optional; until Triage suggests one, an idea is stored under this placeholder.
+UNTITLED = "Untitled idea"
 FACET_ORDER = {"type": 0, "priority": 1, "topic": 2, "tech": 3, "beneficiary": 4}
 
 
@@ -260,7 +262,7 @@ def serialize(s: Session, ideas: list[Idea]) -> list[IdeaOut]:
             id=i.code, title=i.title, department=i.department, problem=i.problem, solution=i.solution,
             expected_impact=i.expected_impact, submitted_at=fmt(i.submitted_at), submitted_by=i.submitter.name,
             status=i.status,
-            answers=[AnswerOut(kind=a.kind, question=a.question, answer=a.answer,
+            answers=[AnswerOut(kind=a.kind, question_id=a.question_id, question=a.question, answer=a.answer,
                                asked_at=fmt(a.asked_at), answered_at=fmt(a.answered_at)) for a in i.answers],
             evaluated_answers=answer_counts.get(i.current_evaluation_id, 0),
             comments=[CommentOut(author=c.author.name, role=c.role, text=c.body, at=fmt(c.created_at)) for c in i.comments],

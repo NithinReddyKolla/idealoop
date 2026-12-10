@@ -92,13 +92,15 @@ UPGRADES = (
     """CREATE INDEX IF NOT EXISTS "IX_IdeaTags_TagId" ON "IdeaTags"("TagId")""",
     """ALTER TABLE "Tags" ENABLE ROW LEVEL SECURITY""",
     """ALTER TABLE "IdeaTags" ENABLE ROW LEVEL SECURITY""",
+    # C8: which AI question an answer belongs to (the review that asked it), so each answer saves on its own.
+    """ALTER TABLE "IdeaAnswers" ADD COLUMN IF NOT EXISTS "QuestionId" VARCHAR(20) NULL""",
 )
 
 REPEATABLE_PART = "-- Everything from here on is also run"
 
 # Raise this whenever schema_postgres.sql or UPGRADES change: a database below it is upgraded on the next start.
 # (Upgrades take table locks, so they run only when needed, not on every start.)
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 def _schema() -> str:

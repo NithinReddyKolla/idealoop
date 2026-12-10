@@ -88,6 +88,7 @@ class AiEvent(BaseModel):
     review_id: str | None = None
     tags: dict[str, list[str]] = {}
     proposed_tag: dict[str, Any] | None = None
+    suggested_title: str | None = None
 
 
 def _service_only(request: Request, authorization: str | None = Header(default=None)) -> None:
@@ -107,6 +108,8 @@ def ai_event(body: AiEvent, s: Session = Depends(get_session)):
     if idea is None:
         raise HTTPException(404, f"Idea {body.idea_id} not found.")
     applied = apply_ai_tags(s, idea, body.tags, body.proposed_tag)
+    if body.suggested_title and idea.title == svc.UNTITLED:  # D1: the title was left blank
+        idea.title = body.suggested_title.strip()[:200]
     s.commit()
     return {"ok": True, "applied": applied}
 

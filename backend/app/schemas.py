@@ -22,6 +22,7 @@ class Camel(BaseModel):
 
 class AnswerOut(Camel):
     kind: AnswerKind
+    question_id: str | None = None
     question: str
     answer: str
     asked_at: str
@@ -123,10 +124,10 @@ class OverlapIn(Camel):
 
 
 class IdeaCreate(Camel):
-    title: str = Field(min_length=1, max_length=200)
+    title: str = Field(default="", max_length=200)  # D1: optional; Triage suggests one
     department: Department
     problem: str = Field(default="", max_length=2000)
-    solution: str = Field(min_length=1, max_length=4000)
+    solution: str = Field(default="", max_length=4000)  # an autosaved draft may not have it yet
     expected_impact: str = Field(default="", max_length=1000)
     draft: bool = False  # "Save draft": only the author sees it until they submit it for final review
     evaluation: EvaluationIn | None = None
@@ -136,9 +137,9 @@ class IdeaCreate(Camel):
 class IdeaRevise(Camel):
     """Author's adjusted idea ("Adjust idea & reshare with AI"), with the engine's new scorecard."""
 
-    title: str = Field(min_length=1, max_length=200)
+    title: str = Field(default="", max_length=200)
     problem: str = Field(default="", max_length=2000)
-    solution: str = Field(min_length=1, max_length=4000)
+    solution: str = Field(default="", max_length=4000)  # a draft being autosaved may still be incomplete
     expected_impact: str = Field(default="", max_length=1000)
     department: Department | None = None
     evaluation: EvaluationIn | None = None
@@ -146,6 +147,7 @@ class IdeaRevise(Camel):
 
 class AnswerCreate(Camel):
     kind: AnswerKind
+    question_id: str | None = Field(default=None, max_length=20)  # an AI question (C8): saving again replaces the answer
     question: str = Field(min_length=1, max_length=500)
     answer: str = Field(min_length=1, max_length=2000)
 

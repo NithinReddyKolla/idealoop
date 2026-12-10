@@ -33,6 +33,11 @@ def enabled() -> bool:
     return bool(AI_URL)
 
 
+# One shared client: creating an httpx client per call costs 0.6-0.9 s on Windows (it builds a new SSL
+# context each time), which made every AI request slow. httpx.Client is safe to share across threads.
+_client = httpx.Client()
+
+
 def call(method: str, path: str, *, user_name: str | None = None, json: Any = None,
          params: dict[str, str] | None = None, timeout: float = QUICK_TIMEOUT) -> Any:
     """Calls the AI service. Its 4xx errors pass through; anything else becomes 502/503."""
@@ -42,7 +47,7 @@ def call(method: str, path: str, *, user_name: str | None = None, json: Any = No
     if user_name:
         headers["X-User-Id"] = user_name
     try:
-        r = httpx.request(method, AI_URL + path, headers=headers, json=json, params=params, timeout=timeout)
+        r = _client.request(method, AI_URL + path, headers=headers, json=json, params=params, timeout=timeout)
     except httpx.TimeoutException:
         raise HTTPException(504, "The Claude AI service took too long to answer. Please try again.")
     except httpx.HTTPError as exc:
@@ -65,3 +70,13 @@ def start_review_quietly(code: str) -> None:
         call("POST", f"/ideas/{code}/reviews")
     except HTTPException as exc:
         log.warning("Could not start the AI review of %s: %s", code, exc.detail)
+
+
+def start_priority_quietly(code: str) -> None:
+    """Background task (C6): compute the deferred priority score once the idea is Under Review."""
+    if not enabled():
+        return
+    try:
+        call("POST", f"/ideas/{code}/priority")
+    except HTTPException as exc:
+        log.warning("Could not start the AI priority step of %s: %s", code, exc.detail)

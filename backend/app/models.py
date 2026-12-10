@@ -76,6 +76,7 @@ class IdeaAnswer(Base):
     kind: Mapped[str] = mapped_column("Kind", String(10))
     question: Mapped[str] = mapped_column("Question", Unicode(500))
     answer: Mapped[str] = mapped_column("Answer", Unicode(2000))
+    question_id: Mapped[str | None] = mapped_column("QuestionId", String(20), nullable=True)
     asked_at: Mapped[datetime] = mapped_column("AskedAt", DateTime, default=utcnow)
     answered_at: Mapped[datetime] = mapped_column("AnsweredAt", DateTime, default=utcnow)
 
