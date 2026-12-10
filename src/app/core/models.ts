@@ -127,6 +127,21 @@ export interface IdeaDraft {
 }
 
 /** One "Description" field holds problem and solution: it is stored in both (Problem is capped at 2000 characters). */
+/**
+ * D4: the status names submitters see; reviewers keep the internal names. The one place for this mapping (the
+ * status pill uses it). Other statuses read the same for everyone.
+ */
+export const SUBMITTER_STATUS: Record<string, string> = {
+  'Under Review': 'With committee',
+  'Needs Revision': 'Needs your changes',
+  Parked: 'On hold',
+  Rejected: 'Not taken forward',
+};
+
+export function statusLabel(status: string, reviewer: boolean): string {
+  return reviewer ? status : (SUBMITTER_STATUS[status] ?? status);
+}
+
 export function descriptionOf(idea: Pick<Idea, 'problem' | 'solution'>): string {
   const p = idea.problem.trim();
   const s = idea.solution.trim();
