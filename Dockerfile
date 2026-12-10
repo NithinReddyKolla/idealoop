@@ -1,5 +1,19 @@
-# IdeaSphere - Angular frontend + Python backend
+# Stage 1: Build Angular frontend
+FROM node:22-slim AS web
 
+WORKDIR /web
+
+COPY package.json package-lock.json ./
+
+RUN npm ci
+
+COPY angular.json tsconfig*.json ./
+COPY public ./public
+COPY src ./src
+
+RUN npx ng build --configuration production
+
+# Stage 2: Python backend + compiled Angular
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -8,20 +22,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /srv
 
-# Install Python dependencies
 COPY backend/requirements.txt ./
 
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy Python backend application
 COPY backend/app ./app
 
-# Copy pre-built Angular frontend
-COPY dist/idealoop-angular/browser ./static
+COPY --from=web /web/dist/idealoop-angular/browser ./static
 
-# Application port
 EXPOSE 8000
 
-# Start the application
-# Render provides PORT; defaults to 8000 locally
 CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers"]
