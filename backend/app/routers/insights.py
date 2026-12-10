@@ -84,7 +84,7 @@ def dashboard(range: Range = "6m", s: Session = Depends(get_session), user: User
     approved = lambda lst: sum(1 for i in lst if i.status == "Approved")  # noqa: E731
 
     feed = [{"kind": "idea", "ref": i.code, "text": f"{e.message}: {i.title}", "actor": e.actor.name, "at": e.created_at}
-            for i in pool for e in i.events]
+            for i in pool for e in i.events if e.event_type in svc.STAGE_EVENTS]  # stages only, as on the idea page
     if reviewer:
         rows = s.execute(select(ProjectActivity, Project.code, Project.name)
                          .join(Project, ProjectActivity.project_id == Project.id)
