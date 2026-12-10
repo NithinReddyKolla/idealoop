@@ -85,6 +85,10 @@ def log(s: Session, idea: Idea, event_type: str, message: str, actor: User, *,
 
 
 WITH_COMMITTEE = ("Submitted", "Under Review")
+# The Activity list shows stages only: drafted, submitted, each status change, a new revision, merged, a project
+# and its milestones. Scorecard saves, comments, overlap flags, links and delivery/metric updates stay in IdeaEvents
+# (the queue clock, journey bar and reports still read them) but are not listed.
+STAGE_EVENTS = frozenset({"Drafted", "Submitted", "StatusChanged", "Edited", "Merged", "ProjectLinked", "MilestoneDone"})
 
 
 def stage_since(idea: Idea) -> datetime:
@@ -288,7 +292,7 @@ def serialize(s: Session, ideas: list[Idea]) -> list[IdeaOut]:
                                asked_at=fmt(a.asked_at), answered_at=fmt(a.answered_at)) for a in i.answers],
             evaluated_answers=answer_counts.get(i.current_evaluation_id, 0),
             comments=[CommentOut(author=c.author.name, role=c.role, text=c.body, at=fmt(c.created_at)) for c in i.comments],
-            activity=[ActivityOut(text=e.message, at=fmt(e.created_at), by=e.actor.name) for e in i.events],
+            activity=[ActivityOut(text=e.message, at=fmt(e.created_at), by=e.actor.name) for e in i.events if e.event_type in STAGE_EVENTS],
             links=sorted(codes[o] for o in links[i.id]),
             merged_into=codes.get(i.merged_into_id) if i.merged_into_id else None,
             liked_by=[like.user.name for like in i.likes],
