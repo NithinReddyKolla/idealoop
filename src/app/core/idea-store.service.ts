@@ -119,6 +119,29 @@ export class IdeaStore {
     return saved ? saved[0].id : null;
   }
 
+  /** D1 autosave: creates the draft the first time, then updates it. Resolves to the draft's id. */
+  async saveDraft(draft: IdeaDraft, id: string | null): Promise<string | null> {
+    if (!id) return this.submitIdea(draft, true);
+    return (await this.reviseIdea(id, draft)) ? id : null;
+  }
+
+  /** D2: Draft -> Submitted; the backend starts the full AI review. */
+  async submitDraft(id: string): Promise<boolean> {
+    return !!(await this.send(this.api.submitDraft(id)));
+  }
+
+  /** Throws the author's own draft away (e.g. they added their input to an existing idea instead). */
+  async discardDraft(id: string): Promise<boolean> {
+    try {
+      await firstValueFrom(this.api.discardDraft(id)); // 204: no body, so not through call() (null = failure there)
+    } catch (e) {
+      this.toast.error(errorMessage(e));
+      return false;
+    }
+    this.list.update((list) => list.filter((i) => i.id !== id));
+    return true;
+  }
+
   /** An unsaved idea, for scoring the Submit form live. */
   preview(draft: IdeaDraft): Idea {
     return {
@@ -151,9 +174,10 @@ export class IdeaStore {
   }
 
   /** `question` is the text that was asked (e.g. Claude's clarifying question); defaults to the built-in one. */
-  async answerFollowUp(id: string, kind: AnswerKind, answer: string, question?: string): Promise<boolean> {
+  /** Saves one answer. No AI review starts; the author clicks "Update my review" when ready. */
+  async answerFollowUp(id: string, kind: AnswerKind, answer: string, question?: string, questionId?: string): Promise<boolean> {
     question ??= kind === 'detail' ? 'Anything else reviewers should know?' : QUESTIONS[kind];
-    return !!(await this.send(this.api.answer(id, kind, question, answer)));
+    return !!(await this.send(this.api.answer(id, kind, question, answer, questionId)));
   }
 
   /** Rescores with every answer so far and stores the new scorecard. Resolves to the score change. */
@@ -259,6 +283,11 @@ export class IdeaStore {
   // ---------- helpers ----------
 
   /** Runs an idea write and merges the returned ideas into state. */
+  /** Replaces an idea's answers (e.g. after the AI saved one in the conversation). */
+  setAnswers(id: string, answers: Idea['answers']): void {
+    this.list.update((list) => list.map((i) => (i.id === id ? { ...i, answers } : i)));
+  }
+
   private async send(request: Observable<Idea[]>): Promise<Idea[] | null> {
     const changed = await this.call(request);
     if (changed?.length) {

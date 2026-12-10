@@ -1,13 +1,15 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
+import { AiService, scoreText, scoreValue } from '../../core/ai.service';
 import { IdeaStore } from '../../core/idea-store.service';
 import { ago, formatDate } from '../../core/date';
 import { DEPARTMENTS, STATUS_OPTIONS, TAG_FACETS, descriptionOf, type Idea } from '../../core/models';
 import { AvatarComponent, EmptyComponent, IconComponent, LoadingComponent, PillComponent } from '../../ui/ui';
-import { ideaScore } from './idea-parts';
 
 type Sort = 'newest' | 'popular' | 'score';
+const HIDE_NEXT_KEY = 'idealoop.hideWhatHappensNext';
+const RECENT_MS = 10 * 60 * 1000;
 
 interface Filters {
   department: string;
@@ -26,7 +28,9 @@ let saved: Filters = { department: '', status: '', sort: 'newest', mine: false, 
 
 interface Row {
   idea: Idea;
-  score: number;
+  /** Reviewers: the AI priority as text ("68 · P2") and its sort value. */
+  score: string;
+  rank: number;
   likes: number;
   liked: boolean;
   comments: number;
@@ -44,8 +48,19 @@ interface Row {
         <span class="title-icon"><svg icon="bulb" class="lg"></svg></span>
         <div><h1>Idea Library</h1><div class="sub">Explore, support and contribute to ideas from across the organization.</div></div>
       </div>
-      <a class="btn primary" routerLink="/ideas/new"><svg icon="plus"></svg> Submit Idea</a>
     </div>
+
+    @if (justSubmitted() && !hideNext()) {
+      <div class="callout info mb-16 next-steps">
+        <svg icon="info" class="sm"></svg>
+        <div class="grow small">
+          <b>What happens next:</b> AI feedback in about 20 s → committee review within 5 working days → you'll be notified.
+          <a [routerLink]="['/ideas', justSubmitted()]">See {{ justSubmitted() }}</a>
+        </div>
+        <button type="button" class="btn xs ghost" (click)="dismissNext(false)">Dismiss</button>
+        <button type="button" class="btn xs ghost" (click)="dismissNext(true)">Don't show again</button>
+      </div>
+    }
 
     <div class="card mb-16" style="padding: 12px 14px">
       <div class="row wrap">
@@ -66,7 +81,7 @@ interface Row {
         <select class="select" style="width: 160px" aria-label="Sort" [value]="f().sort" (change)="set({ sort: $any($event.target).value })">
           <option value="newest">Newest first</option>
           <option value="popular">Most supported</option>
-          <option value="score">Highest AI score</option>
+          @if (reviewer()) { <option value="score">Highest priority</option> }
         </select>
         <select class="select" style="width: 180px" aria-label="Tag" [value]="f().tag" (focus)="store.loadTags()" (change)="set({ tag: $any($event.target).value })">
           <option value="">All tags</option>
@@ -102,6 +117,10 @@ interface Row {
         @for (r of rows(); track r.idea.id) {
           <div class="card clickable idea-card" role="link" tabindex="0" (click)="open(r.idea)" (keydown.enter)="open(r.idea)">
             <div class="row between top"><h4 class="clamp-2">{{ r.idea.title }}</h4><span pill="status" [value]="r.idea.status"></span></div>
+            @switch (aiState(r.idea)) {
+              @case ('reviewing') { <span class="tag ai-chip row gap-4"><span class="spinner" style="width: 9px; height: 9px"></span> Reviewing…</span> }
+              @case ('ready') { <span class="tag ai-chip ready row gap-4"><svg icon="check_circle" class="sm"></svg> AI feedback ready</span> }
+            }
             <div class="small muted clamp-3">{{ r.summary }}</div>
             @if (r.idea.tags?.length) {
               <div class="row wrap gap-4 mt-8">
@@ -112,7 +131,7 @@ interface Row {
             }
             <div class="row wrap gap-6">
               <span class="tag">{{ r.idea.department }}</span>
-              <span class="tag gray">AI {{ r.score }}/10</span>
+              @if (reviewer()) { <span class="tag gray" data-tip="AI priority score (0-100) and band">{{ r.score }}</span> }
               @if (r.project) {
                 <span class="tag row gap-4" style="background: #f1edff; color: #6a4ce2"><svg icon="rocket" class="sm"></svg> {{ r.project }}</span>
               }
@@ -120,9 +139,6 @@ interface Row {
             <div class="meta">
               <span [avatar]="r.idea.submittedBy" class="sm"></span>
               <div class="grow"><div class="small bold truncate">{{ r.idea.submittedBy }}</div><div class="xs muted">{{ ago(r.idea.submittedAt) }}</div></div>
-              <button type="button" class="like-btn" [class.on]="r.liked" aria-label="Support idea" [disabled]="r.idea.status === 'Draft'" (click)="like($event, r.idea)">
-                <svg icon="thumbs_up" class="sm"></svg><span>{{ r.likes }}</span>
-              </button>
               <span class="like-btn" style="cursor: default"><svg icon="message" class="sm"></svg>{{ r.comments }}</span>
             </div>
           </div>
@@ -132,7 +148,7 @@ interface Row {
       <div class="card flush">
         <div class="table-wrap">
           <table class="table">
-            <thead><tr><th>Idea</th><th>Department</th><th>Author</th><th>Status</th><th>AI score</th><th>Support</th><th>Submitted</th></tr></thead>
+            <thead><tr><th>Idea</th><th>Department</th><th>Author</th><th>Status</th>@if (reviewer()) {<th>Priority</th>}<th>Comments</th><th>Submitted</th></tr></thead>
             <tbody>
               @for (r of rows(); track r.idea.id) {
                 <tr class="click" (click)="open(r.idea)">
@@ -140,8 +156,8 @@ interface Row {
                   <td><span class="tag">{{ r.idea.department }}</span></td>
                   <td><div class="row" style="gap: 8px"><span [avatar]="r.idea.submittedBy" class="sm"></span><span class="small nowrap">{{ r.idea.submittedBy }}</span></div></td>
                   <td><span pill="status" [value]="r.idea.status"></span></td>
-                  <td class="bold">{{ r.score }}</td>
-                  <td class="small nowrap"><span class="row gap-4"><svg icon="thumbs_up" class="sm"></svg> {{ r.likes }} &nbsp; <svg icon="message" class="sm"></svg> {{ r.comments }}</span></td>
+                  @if (reviewer()) { <td class="bold">{{ r.score }}</td> }
+                  <td class="small nowrap"><span class="row gap-4"><svg icon="message" class="sm"></svg> {{ r.comments }}</span></td>
                   <td class="small muted nowrap">{{ formatDate(r.idea.submittedAt) }}</td>
                 </tr>
               }
@@ -155,6 +171,13 @@ interface Row {
 export class LibraryComponent {
   protected readonly store = inject(IdeaStore);
   private readonly auth = inject(AuthService);
+  private readonly ai = inject(AiService);
+  /** D9: submitters never see scores in the Library. */
+  protected readonly reviewer = this.auth.isReviewer;
+  /** D3: the idea just submitted (from ?new=), for the "What happens next" note and its card's chip. */
+  protected readonly justSubmitted = signal<string | null>(null);
+  protected readonly hideNext = signal(localStorage.getItem(HIDE_NEXT_KEY) === '1');
+  private watchedRecent = false;
   private readonly router = inject(Router);
 
   protected readonly departments = DEPARTMENTS;
@@ -179,9 +202,11 @@ export class LibraryComponent {
     if (f.mine) list = list.filter((i) => i.submittedBy.toLowerCase() === me);
     if (f.tag) list = list.filter((i) => (i.tags ?? []).some((t) => t.slug === f.tag));
     if (q) list = list.filter((i) => [i.id, i.title, i.problem, i.solution, i.submittedBy, i.department].some((x) => x.toLowerCase().includes(q)));
+    const scores = this.ai.scores();
     const rows = list.map((idea) => ({
       idea,
-      score: this.scoreOf(idea),
+      score: scoreText(scores[idea.id]),
+      rank: scoreValue(scores[idea.id]),
       likes: idea.likedBy.length,
       liked: idea.likedBy.some((n) => n.toLowerCase() === me),
       comments: idea.comments.length,
@@ -190,23 +215,30 @@ export class LibraryComponent {
     }));
     const newest = (a: Row, b: Row) => b.idea.submittedAt.localeCompare(a.idea.submittedAt) || b.idea.id.localeCompare(a.idea.id);
     if (f.sort === 'popular') return rows.sort((a, b) => b.likes - a.likes || newest(a, b));
-    if (f.sort === 'score') return rows.sort((a, b) => b.score - a.score || newest(a, b));
+    if (f.sort === 'score') return rows.sort((a, b) => b.rank - a.rank || newest(a, b));
     return rows.sort(newest);
   });
 
-  /** Scores are recomputed only when an idea object changes. */
-  private readonly scores = new WeakMap<Idea, number>();
-  private scoreOf(idea: Idea): number {
-    let s = this.scores.get(idea);
-    if (s === undefined) this.scores.set(idea, (s = ideaScore(idea)));
-    return s;
-  }
-
   constructor() {
+    void this.ai.loadScores(); // R2: reviewers see the AI priority (no-op for submitters)
     // Links from the dashboard set filters with ?mine=1&status=…&department=…
     void this.store.loadTags();
     const qp = inject(ActivatedRoute).snapshot.queryParamMap;
-    if (qp.keys.length) {
+    this.justSubmitted.set(qp.get('new'));
+    // D3: once the ideas are loaded, watch the author's ideas submitted in the last few minutes, so their cards
+    // show "Reviewing…" and then "AI feedback ready" (also after a page reload).
+    effect(() => {
+      const list = this.store.ideas();
+      if (this.watchedRecent || !list.length) return;
+      this.watchedRecent = true;
+      untracked(() => {
+        const since = Date.now() - RECENT_MS;
+        for (const i of list.filter((x) => this.store.isMine(x) && x.status === 'Submitted' && Date.parse(x.submittedAt) > since)) {
+          if (!this.ai.review(i.id)()) void this.ai.watch(i.id);
+        }
+      });
+    });
+    if (qp.keys.some((k) => k !== 'new')) {
       this.set({ mine: qp.get('mine') === '1', status: qp.get('status') ?? '', department: qp.get('department') ?? '' });
     }
   }
@@ -218,6 +250,21 @@ export class LibraryComponent {
 
   protected open(i: Idea): void {
     this.router.navigate(['/ideas', i.id]);
+  }
+
+  /** D3: the AI review of the author's own idea, while it runs and right after. */
+  protected aiState(i: Idea): 'reviewing' | 'ready' | null {
+    if (!this.store.isMine(i)) return null;
+    const r = this.ai.review(i.id)()?.review;
+    if (!r) return i.id === this.justSubmitted() ? 'reviewing' : null;
+    if (r.status === 'queued' || r.status === 'running') return 'reviewing';
+    const fresh = r.created_at && Date.now() - Date.parse(r.created_at) < RECENT_MS;
+    return i.id === this.justSubmitted() || fresh ? 'ready' : null;
+  }
+
+  protected dismissNext(forever: boolean): void {
+    if (forever) localStorage.setItem(HIDE_NEXT_KEY, '1');
+    this.hideNext.set(true);
   }
 
   protected like(e: Event, i: Idea): void {

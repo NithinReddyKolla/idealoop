@@ -12,6 +12,8 @@ export const MAX_DESCRIPTION_WORDS = 500;
 
 export interface FollowUpAnswer {
   kind: AnswerKind;
+  /** Set for answers to an AI question (one answer per question; saving again replaces it). */
+  questionId?: string | null;
   question: string;
   answer: string;
   askedAt: string;

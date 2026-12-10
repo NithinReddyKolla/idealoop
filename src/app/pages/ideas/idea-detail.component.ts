@@ -1,6 +1,4 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
-import { AiService } from '../../core/ai.service';
-import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 import { IdeaStore } from '../../core/idea-store.service';
@@ -9,7 +7,7 @@ import { formatDateTime } from '../../core/date';
 import { deptIcon, deptTone } from '../../core/format';
 import { descriptionOf } from '../../core/models';
 import { AvatarComponent, EmptyComponent, IconComponent, LoadingComponent, PillComponent } from '../../ui/ui';
-import { AiEvaluationComponent, AiFeasibilityCostComponent, AiImprovementsComponent, AiSimilarComponent, nextClaudeQuestion } from './ai-review';
+import { AiEvaluationComponent, AiImprovementsComponent, AiQuestionsComponent, AiSimilarComponent } from './ai-review';
 import { CommentsComponent, EDITABLE, EditIdeaComponent, IdeaTagsComponent, TimelineComponent } from './idea-parts';
 
 /** One idea: details, AI follow-up, discussion, AI evaluation, similar ideas, projects and timeline. */
@@ -17,7 +15,6 @@ import { CommentsComponent, EDITABLE, EditIdeaComponent, IdeaTagsComponent, Time
   selector: 'app-idea-detail',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    FormsModule,
     RouterLink,
     IconComponent,
     AvatarComponent,
@@ -25,8 +22,8 @@ import { CommentsComponent, EDITABLE, EditIdeaComponent, IdeaTagsComponent, Time
     EmptyComponent,
     LoadingComponent,
     AiEvaluationComponent,
-    AiFeasibilityCostComponent,
     AiImprovementsComponent,
+    AiQuestionsComponent,
     AiSimilarComponent,
     TimelineComponent,
     CommentsComponent,
@@ -67,9 +64,6 @@ import { CommentsComponent, EDITABLE, EditIdeaComponent, IdeaTagsComponent, Time
           @if (reviewer() && i.status !== 'Draft') {
             <a class="btn" [routerLink]="['/review', i.id]"><svg icon="clipboard"></svg> Review workspace</a>
           }
-          @if (canSubmitReview()) {
-            <button type="button" class="btn primary" [disabled]="busy()" (click)="toFinalReview()"><svg icon="send"></svg> Submit for final review</button>
-          }
         </div>
       </div>
 
@@ -108,30 +102,31 @@ import { CommentsComponent, EDITABLE, EditIdeaComponent, IdeaTagsComponent, Time
             }
           </div>
 
-          <div class="card">
-            <div class="card-head"><h3 class="row gap-6"><svg icon="bot"></svg> AI follow-up</h3><span class="xs muted">Claude re-reviews after each answer</span></div>
-            <div class="chat">
-              @for (a of i.answers.slice(-6); track $index) {
-                <div class="msg"><span class="avatar sm" style="background: var(--primary)">AI</span><div><div class="bubble">{{ a.question }}</div></div></div>
-                <div class="msg me">
-                  <span [avatar]="i.submittedBy" class="sm"></span>
-                  <div style="display: flex; flex-direction: column; align-items: flex-end"><div class="bubble">{{ a.answer }}</div><div class="time">{{ when(a.answeredAt) }}</div></div>
-                </div>
-              }
-              @if (canEdit()) {
-                <div class="msg"><span class="avatar sm" style="background: var(--primary)">AI</span><div><div class="bubble">{{ aiMessage() }}</div></div></div>
-              } @else if (!i.answers.length) {
-                <div class="small muted">No follow-up questions yet.</div>
-              }
+          @if (canSeeAi() && i.status !== 'Draft') {
+            <div class="card">
+              <app-ai-questions [idea]="i" [canAnswer]="mine() && canEdit()" />
             </div>
-            @if (canEdit()) {
-              <form class="chat-reply" (ngSubmit)="answer()">
-                <input class="input" name="answer" maxlength="2000" placeholder="Add cost, rollout or metric details…" aria-label="Reply to AI"
-                       [ngModel]="reply()" (ngModelChange)="reply.set($event)" />
-                <button type="submit" class="btn primary" aria-label="Send" [disabled]="busy()"><svg icon="send"></svg></button>
-              </form>
-            }
-          </div>
+          }
+
+          @if (canSubmitReview()) {
+            <div class="card submit-step">
+              <div class="grow">
+                <h3 class="row gap-6"><svg icon="send"></svg> Ready for the committee?</h3>
+                <div class="small muted mt-4">
+                  Answer the AI's questions and click <b>Update my review</b> first, so reviewers see your best version.
+                  Once you submit, the committee reviews it and the idea can no longer be edited.
+                </div>
+              </div>
+              <button type="button" class="btn primary" [disabled]="busy()" (click)="toFinalReview()"><svg icon="send"></svg> Submit for final review</button>
+            </div>
+          }
+
+          @if (canSeeAi() && i.status !== 'Draft') {
+            <div class="card">
+              <div class="card-head"><h3 class="row gap-6"><svg icon="search"></svg> Similar ideas</h3></div>
+              <app-ai-similar [ideaId]="i.id" [reviewer]="reviewer()" />
+            </div>
+          }
 
           <div class="card">
             <div class="card-head"><h3 class="row gap-6"><svg icon="message"></svg> Discussion</h3><span class="xs muted">{{ i.comments.length }} comment(s)</span></div>
@@ -140,24 +135,18 @@ import { CommentsComponent, EDITABLE, EditIdeaComponent, IdeaTagsComponent, Time
         </div>
 
         <div class="col gap-16">
+          <div class="card">
+            <div class="card-head"><h3 class="row gap-6"><svg icon="clock"></svg> Activity</h3></div>
+            <div class="activity-scroll"><app-timeline [activity]="i.activity" /></div>
+          </div>
           @if (canSeeAi()) {
             <div class="card">
-              <app-ai-evaluation [ideaId]="i.id" [canRerun]="canEdit()" />
+              <app-ai-evaluation [ideaId]="i.id" [canRerun]="reviewer() && canEdit()" />
             </div>
             <div class="card">
-              <div class="card-head"><h3>Suggested improvements</h3><span class="xs muted">Claude</span></div>
+              <div class="card-head"><h3>Suggested improvements</h3></div>
               <app-ai-improvements [ideaId]="i.id" />
             </div>
-            <div class="card">
-              <div class="card-head"><h3>Cost & feasibility</h3><span class="xs muted">Claude</span></div>
-              <app-ai-feasibility-cost [ideaId]="i.id" />
-            </div>
-            @if (i.status !== 'Draft') {
-              <div class="card">
-                <div class="card-head"><h3>Similar ideas</h3><span class="xs muted">AI overlap detection</span></div>
-                <app-ai-similar [ideaId]="i.id" [reviewer]="reviewer()" />
-              </div>
-            }
           } @else {
             <div class="card">
               <div class="card-head"><h3 class="row gap-6"><svg icon="sparkles"></svg> AI review</h3></div>
@@ -180,7 +169,6 @@ import { CommentsComponent, EDITABLE, EditIdeaComponent, IdeaTagsComponent, Time
               }
             </div>
           }
-          <div class="card"><div class="card-head"><h3>Activity timeline</h3></div><app-timeline [activity]="i.activity" /></div>
         </div>
       </div>
 
@@ -197,7 +185,6 @@ export class IdeaDetailComponent {
   protected readonly store = inject(IdeaStore);
   private readonly auth = inject(AuthService);
   private readonly toast = inject(ToastService);
-  private readonly ai = inject(AiService);
 
   protected readonly idea = computed(() => this.store.byId(this.ideaId()));
   protected readonly reviewer = this.auth.isReviewer;
@@ -211,36 +198,11 @@ export class IdeaDetailComponent {
   protected readonly icon = computed(() => deptIcon(this.idea()!.department));
   /** Claude's review is for the author and reviewers only (the backend enforces the same rule). */
   protected readonly canSeeAi = computed(() => this.mine() || this.reviewer());
-  /** Claude's next clarifying question that has not been answered yet. */
-  protected readonly claudeQuestion = computed(() =>
-    nextClaudeQuestion(this.ai.review(this.ideaId())(), this.idea()?.answers.map((a) => a.question) ?? []),
-  );
   protected readonly projects = computed(() => this.store.projects().filter((p) => p.ideaIds.includes(this.ideaId())));
   protected readonly when = formatDateTime;
 
   protected readonly editing = signal(false);
   protected readonly busy = signal(false);
-  protected readonly reply = signal('');
-
-  protected aiMessage(): string {
-    return this.claudeQuestion() ?? 'No open questions from the AI review. Anything else reviewers should know (pilot team, target date, costs)?';
-  }
-
-  protected async answer(): Promise<void> {
-    const text = this.reply().trim();
-    const i = this.idea()!;
-    if (!text) return;
-    this.busy.set(true);
-    // The backend stores the answer and starts a new Claude review that reads it.
-    const ok = await this.store.answerFollowUp(i.id, 'detail', text, this.claudeQuestion() ?? undefined);
-    if (ok) {
-      this.reply.set('');
-      void this.store.updateEvaluation(i.id); // keeps the stored rules-based score current for dashboards
-      this.ai.expect(i.id);
-      this.toast.show('Thanks: Claude is re-reviewing your idea with this answer.');
-    }
-    this.busy.set(false);
-  }
 
   protected async toFinalReview(): Promise<void> {
     this.busy.set(true);

@@ -113,8 +113,8 @@ export class Api {
   revise(id: string, body: IdeaDraft & { evaluation: EvaluationSnapshot }): Observable<Idea[]> {
     return this.http.put<Idea[]>(`${this.base}/ideas/${id}`, body);
   }
-  answer(id: string, kind: AnswerKind, question: string, answer: string): Observable<Idea[]> {
-    return this.http.post<Idea[]>(`${this.base}/ideas/${id}/answers`, { kind, question, answer });
+  answer(id: string, kind: AnswerKind, question: string, answer: string, questionId?: string): Observable<Idea[]> {
+    return this.http.post<Idea[]>(`${this.base}/ideas/${id}/answers`, { kind, question, answer, questionId });
   }
   saveEvaluation(id: string, evaluation: EvaluationSnapshot): Observable<Idea[]> {
     return this.http.post<Idea[]>(`${this.base}/ideas/${id}/evaluations`, evaluation);
@@ -127,6 +127,13 @@ export class Api {
   }
   merge(id: string, otherId: string): Observable<Idea[]> {
     return this.http.post<Idea[]>(`${this.base}/ideas/${id}/merge`, { otherId });
+  }
+  /** D2: the one Submit button (Draft -> Submitted). */
+  submitDraft(id: string): Observable<Idea[]> {
+    return this.http.post<Idea[]>(`${this.base}/ideas/${id}/submit`, {});
+  }
+  discardDraft(id: string): Observable<void> {
+    return this.http.delete<void>(`${this.base}/ideas/${id}`);
   }
   comment(id: string, text: string): Observable<Idea[]> {
     return this.http.post<Idea[]>(`${this.base}/ideas/${id}/comments`, { text });
